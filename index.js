@@ -14,7 +14,6 @@ const {
     ButtonStyle
 } = require('discord.js');
 
-// Bật GuildMembers để bot quét được toàn bộ thành viên theo Role khi dùng /check-vote
 const client = new Client({
     intents: [
         GatewayIntentBits.Guilds,
@@ -50,7 +49,6 @@ function saveData(data) {
 
 // Khai báo Slash Commands
 const commands = [
-    // 1. Setup Scrim
     new SlashCommandBuilder()
         .setName('setup-scrim')
         .setDescription('Cấu hình kênh thông báo và Role Leader nhận ping mở vote Scrim')
@@ -64,7 +62,6 @@ const commands = [
                 .setDescription('Role Leader sẽ được tag khi đến giờ mở vote')
                 .setRequired(true)),
 
-    // 2. Thêm Scrim
     new SlashCommandBuilder()
         .setName('them-scrim')
         .setDescription('Note lịch scrim bang chiến mới')
@@ -91,12 +88,10 @@ const commands = [
                 .setDescription('Ghi chú thêm (VD: Đánh BO3, luật cấm chọn...)')
                 .setRequired(false)),
 
-    // 3. Xem lịch Scrim
     new SlashCommandBuilder()
         .setName('lich-scrim')
         .setDescription('Xem bảng lịch scrim bang chiến sắp tới'),
 
-    // 4. Xóa Scrim
     new SlashCommandBuilder()
         .setName('xoa-scrim')
         .setDescription('Xóa một lịch scrim theo ID')
@@ -105,7 +100,6 @@ const commands = [
                 .setDescription('Mã ID của lịch scrim cần xóa')
                 .setRequired(true)),
 
-    // 5. Tạo lịch nhắc vote Bang Chiến định kỳ
     new SlashCommandBuilder()
         .setName('nhac-vote')
         .setDescription('Tạo lịch nhắc vote bang chiến tự động lặp lại cho Role chỉ định')
@@ -146,12 +140,10 @@ const commands = [
                 .setMaxValue(60)
                 .setRequired(false)),
 
-    // 6. Xem danh sách lịch nhắc vote
     new SlashCommandBuilder()
         .setName('ds-nhac-vote')
         .setDescription('Xem danh sách các lịch nhắc vote tự động đang bật'),
 
-    // 7. Xóa lịch nhắc vote
     new SlashCommandBuilder()
         .setName('xoa-nhac-vote')
         .setDescription('Xóa một lịch nhắc vote tự động theo ID')
@@ -160,25 +152,32 @@ const commands = [
                 .setDescription('Mã ID của lịch nhắc vote cần xóa')
                 .setRequired(true)),
 
-    // 8. Check vote & kêu gọi người chưa vote
     new SlashCommandBuilder()
         .setName('check-vote')
-        .setDescription('Kiểm tra ai trong Role chưa báo danh trên Bảng Báo Danh và kêu gọi')
+        .setDescription('Kiểm tra ai trong Role chưa vote ở room chỉ định và kêu gọi')
         .addRoleOption(option =>
             option.setName('role')
                 .setDescription('Role cần kiểm tra danh sách vote')
                 .setRequired(true))
+        .addChannelOption(option =>
+            option.setName('kenh_bang_vote')
+                .setDescription('Room chứa tin nhắn Bảng Báo Danh (bỏ trống = room hiện tại)')
+                .setRequired(false))
         .addStringOption(option =>
             option.setName('id_tin_nhan')
-                .setDescription('ID tin nhắn Bảng Báo Danh (nếu bỏ trống bot sẽ tự tìm bảng gần nhất trong kênh)')
+                .setDescription('ID tin nhắn Bảng Báo Danh (bỏ trống = tự tìm bảng mới nhất trong room)')
+                .setRequired(false))
+        .addChannelOption(option =>
+            option.setName('kenh_gui_ping')
+                .setDescription('Room sẽ gửi ping kêu gọi người chưa vote (bỏ trống = room hiện tại)')
                 .setRequired(false))
         .addBooleanOption(option =>
             option.setName('ping_luon')
-                .setDescription('Tự động ping thẳng những người chưa vote ngay lập tức? (Mặc định: False - hiện nút bấm)')
+                .setDescription('Tự động ping thẳng những người chưa vote ngay lập tức? (Mặc định: False - hiện nút)')
                 .setRequired(false))
         .addStringOption(option =>
             option.setName('loi_nhan')
-                .setDescription('Lời nhắn kêu gọi đi kèm (Tùy chọn)')
+                .setDescription('Lời nhắn kêu gọi đi kèm (dùng \\n để xuống dòng)')
                 .setRequired(false))
 ].map(cmd => cmd.toJSON());
 
@@ -194,10 +193,12 @@ const rest = new REST({ version: '10' }).setToken(process.env.TOKEN);
     }
 })();
 
+// Bộ nhớ tạm lưu thông tin nút bấm Ping (kênh đích + lời nhắn)
+const pendingCallouts = new Map();
+
 // --- CÁC HÀM TIỆN ÍCH THỜI GIAN (MÚI GIỜ VN UTC+7) ---
 
 function getNowVN() {
-    // Trả về đối tượng Date phản ánh đúng giờ VN qua các hàm getUTC*
     return new Date(Date.now() + 7 * 60 * 60 * 1000);
 }
 
@@ -233,7 +234,6 @@ function parseTimeOnly(timeStr) {
     return { hour, minute, formatted: `${pad(hour)}:${pad(minute)}` };
 }
 
-// Chuyển chuỗi thứ nhập vào ("2,4,6,CN" hoặc "3,7") thành mảng getUTCDay() [0..6] (0 = CN, 1 = T2 ... 6 = T7)
 function parseWeekdaysInput(inputStr) {
     if (!inputStr) return [];
     const tokens = inputStr.toUpperCase().split(/[,;\s]+/).filter(Boolean);
@@ -245,7 +245,7 @@ function parseWeekdaysInput(inputStr) {
         } else {
             const num = parseInt(token.replace(/^T/, ''), 10);
             if (num >= 2 && num <= 7) {
-                daysSet.add(num - 1); // T2 -> 1, ..., T7 -> 6
+                daysSet.add(num - 1);
             }
         }
     }
@@ -265,6 +265,29 @@ function getTodayDateStringVN() {
     return `${y}-${m}-${d}`;
 }
 
+// Hàm gửi danh sách ping (tự chia nhỏ nếu vượt quá 2000 ký tự)
+async function sendCalloutToChannel(targetChannel, headerText, userIds) {
+    const mentionsText = userIds.map(id => `<@${id}>`).join(' ');
+    const fullMessage = `${headerText}\n\n${mentionsText}`;
+
+    if (fullMessage.length <= 2000) {
+        await targetChannel.send({ content: fullMessage });
+    } else {
+        await targetChannel.send({ content: headerText });
+        let chunk = '';
+        for (const id of userIds) {
+            const tag = `<@${id}> `;
+            if ((chunk + tag).length > 1950) {
+                await targetChannel.send({ content: chunk });
+                chunk = tag;
+            } else {
+                chunk += tag;
+            }
+        }
+        if (chunk) await targetChannel.send({ content: chunk });
+    }
+}
+
 // --- XỬ LÝ SLASH COMMANDS ---
 
 client.on('interactionCreate', async interaction => {
@@ -275,52 +298,49 @@ client.on('interactionCreate', async interaction => {
             return interaction.reply({ content: '❌ Không tìm thấy dữ liệu danh sách chưa vote.', ephemeral: true });
         }
 
-        // Trích xuất toàn bộ mention <@id> từ embed kết quả check-vote
-        const fullText = [
-            messageEmbed.description || '',
-            ...(messageEmbed.fields || []).map(f => f.value)
-        ].join('\n');
-
+        // Chỉ trích xuất User ID từ các field danh sách chưa báo danh
+        const fieldsText = (messageEmbed.fields || []).map(f => f.value).join('\n');
         const userIds = Array.from(new Set(
-            [...fullText.matchAll(/<@!?(\d+)>/g)].map(m => m[1])
+            [...fieldsText.matchAll(/<@!?(\d+)>/g)].map(m => m[1])
         ));
 
         if (userIds.length === 0) {
             return interaction.reply({ content: '✅ Không có ai trong danh sách chưa vote!', ephemeral: true });
         }
 
-        const mentionsText = userIds.map(id => `<@${id}>`).join(' ');
+        const savedInfo = pendingCallouts.get(interaction.customId);
+        const targetChannelId = savedInfo?.targetChannelId || interaction.channelId;
+        const customMessage = savedInfo?.customMessage || 'Anh em có tên dưới đây vào báo danh gấp để Leader chốt đội hình nhé!';
+        const boardLink = savedInfo?.boardLink || '';
 
-        // Vô hiệu hóa nút sau khi bấm để tránh spam
+        let targetChannel = interaction.channel;
+        try {
+            targetChannel = await client.channels.fetch(targetChannelId);
+        } catch {
+            return interaction.reply({ content: `❌ Không truy cập được kênh nhận ping (<#${targetChannelId}>).`, ephemeral: true });
+        }
+
         const disabledRow = new ActionRowBuilder().addComponents(
             new ButtonBuilder()
                 .setCustomId('ping_done')
-                .setLabel(`Đã kêu gọi ${userIds.length} thành viên`)
+                .setLabel(`Đã ping kêu gọi ${userIds.length} người`)
                 .setStyle(ButtonStyle.Secondary)
                 .setDisabled(true)
         );
 
         await interaction.update({ components: [disabledRow] });
 
-        // Gửi tin nhắn ping tách dòng nếu danh sách quá dài
-        const header = `📢 **NHẮC NHỞ BÁO DANH BANG CHIẾN** (Bởi <@${interaction.user.id}>):\nAnh em có tên dưới đây vào báo danh gấp để Leader chốt đội hình nhé!\n\n`;
-        const fullMessage = header + mentionsText;
+        const linkLine = boardLink ? `\n📋 **Link bảng báo danh:** ${boardLink}` : '';
+        const header = `📢 **NHẮC NHỞ BÁO DANH BANG CHIẾN** (Bởi <@${interaction.user.id}>):\n${customMessage}${linkLine}`;
 
-        if (fullMessage.length <= 2000) {
-            await interaction.followUp({ content: fullMessage });
-        } else {
-            await interaction.followUp({ content: header });
-            let chunk = '';
-            for (const id of userIds) {
-                const tag = `<@${id}> `;
-                if ((chunk + tag).length > 1950) {
-                    await interaction.followUp({ content: chunk });
-                    chunk = tag;
-                } else {
-                    chunk += tag;
-                }
-            }
-            if (chunk) await interaction.followUp({ content: chunk });
+        await sendCalloutToChannel(targetChannel, header, userIds);
+        pendingCallouts.delete(interaction.customId);
+
+        if (targetChannel.id !== interaction.channelId) {
+            await interaction.followUp({
+                content: `✅ Đã gửi ping kêu gọi **${userIds.length}** thành viên chưa vote sang kênh <#${targetChannel.id}>!`,
+                ephemeral: true
+            });
         }
         return;
     }
@@ -334,9 +354,7 @@ client.on('interactionCreate', async interaction => {
         return interaction.reply({ content: 'Lệnh này chỉ dùng được trong server!', ephemeral: true });
     }
 
-    // ==========================================
-    // 1. LỆNH /setup-scrim
-    // ==========================================
+    // 1. /setup-scrim
     if (interaction.commandName === 'setup-scrim') {
         const channel = interaction.options.getChannel('kenh');
         const role = interaction.options.getRole('role_leader');
@@ -365,9 +383,7 @@ client.on('interactionCreate', async interaction => {
         return interaction.reply({ embeds: [embed] });
     }
 
-    // ==========================================
-    // 2. LỆNH /them-scrim
-    // ==========================================
+    // 2. /them-scrim
     if (interaction.commandName === 'them-scrim') {
         const guildConfig = data.guilds[guildId];
         if (!guildConfig) {
@@ -439,9 +455,7 @@ client.on('interactionCreate', async interaction => {
         return interaction.reply({ embeds: [embed] });
     }
 
-    // ==========================================
-    // 3. LỆNH /lich-scrim (DESIGN MỚI GỌN ĐẸP)
-    // ==========================================
+    // 3. /lich-scrim
     if (interaction.commandName === 'lich-scrim') {
         const now = Date.now();
         const upcomingScrims = data.scrims
@@ -491,9 +505,7 @@ client.on('interactionCreate', async interaction => {
         return interaction.reply({ embeds: [embed] });
     }
 
-    // ==========================================
-    // 4. LỆNH /xoa-scrim
-    // ==========================================
+    // 4. /xoa-scrim
     if (interaction.commandName === 'xoa-scrim') {
         const idToDelete = interaction.options.getString('id').trim().toUpperCase();
         const index = data.scrims.findIndex(s => s.guildId === guildId && s.id === idToDelete);
@@ -508,9 +520,7 @@ client.on('interactionCreate', async interaction => {
         return interaction.reply({ content: `🗑️ Đã xóa lịch scrim đối đầu với **${removed.opponent}** (ID: \`${idToDelete}\`).` });
     }
 
-    // ==========================================
-    // 5. LỆNH /nhac-vote (NHẮC VOTE TỰ ĐỘNG LẶP LẠI)
-    // ==========================================
+    // 5. /nhac-vote
     if (interaction.commandName === 'nhac-vote') {
         const role = interaction.options.getRole('role');
         const channel = interaction.options.getChannel('kenh');
@@ -557,8 +567,6 @@ client.on('interactionCreate', async interaction => {
 
         const content = rawContent.replace(/\\n/g, '\n');
         const reminderId = Math.random().toString(36).substring(2, 7).toUpperCase();
-
-        // Xác định ngày bắt đầu làm mốc cho kiểu interval
         const todayStr = getTodayDateStringVN();
 
         const newReminder = {
@@ -570,7 +578,7 @@ client.on('interactionCreate', async interaction => {
             minute: parsedTime.minute,
             timeFormatted: parsedTime.formatted,
             content: content,
-            repeatType: repeatType, // 'daily' | 'weekdays' | 'interval'
+            repeatType: repeatType,
             weekdays: weekdays,
             intervalDays: interval,
             anchorDateVN: todayStr,
@@ -599,9 +607,7 @@ client.on('interactionCreate', async interaction => {
         return interaction.reply({ embeds: [embed] });
     }
 
-    // ==========================================
-    // 6. LỆNH /ds-nhac-vote
-    // ==========================================
+    // 6. /ds-nhac-vote
     if (interaction.commandName === 'ds-nhac-vote') {
         const list = data.voteReminders.filter(r => r.guildId === guildId);
         if (list.length === 0) {
@@ -631,9 +637,7 @@ client.on('interactionCreate', async interaction => {
         return interaction.reply({ embeds: [embed] });
     }
 
-    // ==========================================
-    // 7. LỆNH /xoa-nhac-vote
-    // ==========================================
+    // 7. /xoa-nhac-vote
     if (interaction.commandName === 'xoa-nhac-vote') {
         const idToDelete = interaction.options.getString('id').trim().toUpperCase();
         const index = data.voteReminders.findIndex(r => r.guildId === guildId && r.id === idToDelete);
@@ -649,36 +653,63 @@ client.on('interactionCreate', async interaction => {
     }
 
     // ==========================================
-    // 8. LỆNH /check-vote (ĐỐI CHIẾU BẢNG BÁO DANH & KÊU GỌI)
+    // 8. LỆNH /check-vote (HỖ TRỢ CHỌN ROOM BẢNG VOTE + ROOM GỬI PING)
     // ==========================================
     if (interaction.commandName === 'check-vote') {
         await interaction.deferReply();
 
         const targetRole = interaction.options.getRole('role');
+        const boardChannel = interaction.options.getChannel('kenh_bang_vote') || interaction.channel;
         const messageIdInput = interaction.options.getString('id_tin_nhan')?.trim();
+        const pingTargetChannel = interaction.options.getChannel('kenh_gui_ping') || interaction.channel;
         const pingImmediately = interaction.options.getBoolean('ping_luon') ?? false;
-        const customCallout = interaction.options.getString('loi_nhan') || 'Anh em có tên bên dưới vào báo danh gấp để Leader chốt đội hình nhé!';
+        const rawCallout = interaction.options.getString('loi_nhan');
+        const customCallout = rawCallout
+            ? rawCallout.replace(/\\n/g, '\n')
+            : 'Anh em có tên bên dưới vào báo danh gấp để Leader chốt đội hình nhé!';
+
+        if (!boardChannel.isTextBased()) {
+            return interaction.editReply('❌ `kenh_bang_vote` phải là kênh văn bản (Text Channel)!');
+        }
+        if (!pingTargetChannel.isTextBased()) {
+            return interaction.editReply('❌ `kenh_gui_ping` phải là kênh văn bản (Text Channel)!');
+        }
+
+        let currentStep = 'Khởi tạo lệnh';
 
         try {
-            // 1. Lấy toàn bộ thành viên trong server để lọc theo Role
-            await interaction.guild.members.fetch();
+            // Bước 1: Tải danh sách thành viên trong server
+            currentStep = 'Tải danh sách thành viên từ server (guild.members.fetch)';
+            try {
+                await interaction.guild.members.fetch({ time: 15000 });
+            } catch (fetchErr) {
+                console.warn('Cảnh báo members.fetch:', fetchErr.message);
+                if (interaction.guild.members.cache.size <= 1) {
+                    throw fetchErr;
+                }
+            }
+
             const roleMembers = targetRole.members.filter(m => !m.user.bot);
 
             if (roleMembers.size === 0) {
                 return interaction.editReply(`⚠️ Không tìm thấy thành viên nào (không tính bot) đang giữ role <@&${targetRole.id}>.`);
             }
 
-            // 2. Tìm tin nhắn Bảng Báo Danh
+            // Bước 2: Đọc tin nhắn Bảng Báo Danh từ room chỉ định (boardChannel)
+            currentStep = `Đọc tin nhắn tại kênh #${boardChannel.name}`;
             let targetMessage = null;
             if (messageIdInput) {
                 try {
-                    targetMessage = await interaction.channel.messages.fetch(messageIdInput);
-                } catch {
-                    return interaction.editReply(`❌ Không tìm thấy tin nhắn có ID \`${messageIdInput}\` trong kênh hiện tại! Hãy chạy lệnh này ngay tại kênh chứa Bảng Báo Danh.`);
+                    targetMessage = await boardChannel.messages.fetch(messageIdInput);
+                } catch (msgErr) {
+                    return interaction.editReply(
+                        `❌ Không đọc được tin nhắn có ID \`${messageIdInput}\` trong kênh <#${boardChannel.id}>!\n` +
+                        `• **Chi tiết lỗi:** \`${msgErr.message}\` (Code: \`${msgErr.code || 'N/A'}\`)\n` +
+                        `• **Gợi ý:** Kiểm tra đúng kênh chứa tin nhắn đó và đảm bảo bot có quyền **Xem kênh + Đọc lịch sử tin nhắn** ở kênh <#${boardChannel.id}>.`
+                    );
                 }
             } else {
-                // Tự động tìm tin nhắn chứa "BẢNG BÁO DANH" trong 30 tin nhắn gần nhất của kênh
-                const recentMessages = await interaction.channel.messages.fetch({ limit: 30 });
+                const recentMessages = await boardChannel.messages.fetch({ limit: 40 });
                 targetMessage = recentMessages.find(m => {
                     const hasTitleInContent = m.content && m.content.toUpperCase().includes('BẢNG BÁO DANH');
                     const hasTitleInEmbed = m.embeds.some(e =>
@@ -689,11 +720,12 @@ client.on('interactionCreate', async interaction => {
                 });
 
                 if (!targetMessage) {
-                    return interaction.editReply('❌ Không tự tìm thấy tin nhắn **BẢNG BÁO DANH** nào gần đây trong kênh này. Hãy copy ID tin nhắn Bảng Báo Danh và dán vào ô `id_tin_nhan`!');
+                    return interaction.editReply(`❌ Không tự tìm thấy tin nhắn **BẢNG BÁO DANH** nào trong 40 tin nhắn gần nhất của kênh <#${boardChannel.id}>. Hãy copy ID tin nhắn và dán vào ô \`id_tin_nhan\`!`);
                 }
             }
 
-            // 3. Gom toàn bộ văn bản từ content + embeds của Bảng Báo Danh để trích xuất người đã vote (kể cả Báo Bận)
+            // Bước 3: Phân tích nội dung Bảng Báo Danh
+            currentStep = 'Phân tích nội dung Bảng Báo Danh';
             let boardText = targetMessage.content || '';
             for (const emb of targetMessage.embeds) {
                 if (emb.title) boardText += '\n' + emb.title;
@@ -705,17 +737,14 @@ client.on('interactionCreate', async interaction => {
                 }
             }
 
-            // Trích xuất tất cả User ID dạng <@123456> hoặc <@!123456>
             const votedIds = new Set(
                 [...boardText.matchAll(/<@!?(\d+)>/g)].map(match => match[1])
             );
 
-            // Trích xuất thêm tên hiển thị dạng @Tên (nếu tin nhắn bị hiển thị dạng text @Tên mà không phải raw mention)
             const votedDisplayNames = new Set(
                 [...boardText.matchAll(/@([^\n(@]+)/g)].map(m => m[1].trim().toLowerCase())
             );
 
-            // 4. Lọc ra những thành viên thuộc Role nhưng CHƯA có mặt trong Bảng Báo Danh
             const votedMembers = [];
             const unvotedMembers = [];
 
@@ -732,14 +761,16 @@ client.on('interactionCreate', async interaction => {
                 }
             });
 
-            // 5. Tạo Embed kết quả đối chiếu
-            const boardLink = `https://discord.com/channels/${guildId}/${interaction.channelId}/${targetMessage.id}`;
+            // Bước 4: Tạo Embed kết quả đối chiếu
+            currentStep = 'Tạo và gửi bảng kết quả Embed';
+            const boardLink = `https://discord.com/channels/${guildId}/${boardChannel.id}/${targetMessage.id}`;
             const embed = new EmbedBuilder()
                 .setColor(unvotedMembers.length === 0 ? 0x2ECC71 : 0xE74C3C)
                 .setTitle('📊 KẾT QUẢ KIỂM TRA BÁO DANH BANG CHIẾN')
                 .setDescription(
                     `🎯 **Role kiểm tra:** <@&${targetRole.id}>\n` +
-                    `📋 **Bảng đối chiếu:** [Nhấn để xem Bảng Báo Danh](${boardLink})\n` +
+                    `📂 **Room Bảng Vote:** <#${boardChannel.id}> • [Mở tin nhắn](${boardLink})\n` +
+                    `📢 **Room nhận Ping:** <#${pingTargetChannel.id}>\n` +
                     `━━━━━━━━━━━━━━━━━━━━━━\n` +
                     `👥 **Tổng quân số Role:** \`${roleMembers.size}\` người\n` +
                     `✅ **Đã báo danh / Báo bận:** \`${votedMembers.length}\` người\n` +
@@ -755,7 +786,6 @@ client.on('interactionCreate', async interaction => {
                 return interaction.editReply({ embeds: [embed] });
             }
 
-            // Chia danh sách chưa vote thành nhiều field nếu quá dài (giới hạn 1024 ký tự/field)
             const unvotedTags = unvotedMembers.map((m, idx) => `${idx + 1}. <@${m.id}>`);
             let currentChunk = '';
             let part = 1;
@@ -779,47 +809,55 @@ client.on('interactionCreate', async interaction => {
                 });
             }
 
-            // Nếu chọn ping_luon = true thì gửi tin nhắn ping thẳng luôn, ngược lại gắn nút bấm kêu gọi
+            const unvotedIds = unvotedMembers.map(m => m.id);
+
             if (pingImmediately) {
                 await interaction.editReply({ embeds: [embed] });
 
-                const mentionsOnly = unvotedMembers.map(m => `<@${m.id}>`).join(' ');
-                const calloutMsg = `📢 **KÊU GỌI BÁO DANH BANG CHIẾN:**\n${customCallout}\n\n${mentionsOnly}`;
+                const header = `📢 **KÊU GỌI BÁO DANH BANG CHIẾN:**\n${customCallout}\n📋 **Link bảng báo danh:** ${boardLink}`;
+                await sendCalloutToChannel(pingTargetChannel, header, unvotedIds);
 
-                if (calloutMsg.length <= 2000) {
-                    await interaction.followUp({ content: calloutMsg });
-                } else {
-                    await interaction.followUp({ content: `📢 **KÊU GỌI BÁO DANH BANG CHIẾN:**\n${customCallout}` });
-                    let chunk = '';
-                    for (const m of unvotedMembers) {
-                        const tag = `<@${m.id}> `;
-                        if ((chunk + tag).length > 1950) {
-                            await interaction.followUp({ content: chunk });
-                            chunk = tag;
-                        } else {
-                            chunk += tag;
-                        }
-                    }
-                    if (chunk) await interaction.followUp({ content: chunk });
+                if (pingTargetChannel.id !== interaction.channelId) {
+                    await interaction.followUp({
+                        content: `✅ Đã gửi thông báo ping kêu gọi **${unvotedIds.length}** thành viên sang kênh <#${pingTargetChannel.id}>!`,
+                        ephemeral: true
+                    });
                 }
             } else {
+                const buttonId = `ping_unvoted_${Date.now()}`;
+                pendingCallouts.set(buttonId, {
+                    targetChannelId: pingTargetChannel.id,
+                    customMessage: customCallout,
+                    boardLink: boardLink
+                });
+                // Tự dọn bộ nhớ nút bấm sau 15 phút
+                setTimeout(() => pendingCallouts.delete(buttonId), 15 * 60 * 1000);
+
                 const row = new ActionRowBuilder().addComponents(
                     new ButtonBuilder()
-                        .setCustomId(`ping_unvoted_${Date.now()}`)
-                        .setLabel(`📢 Ping Kêu Gọi ${unvotedMembers.length} Người Chưa Vote`)
+                        .setCustomId(buttonId)
+                        .setLabel(`📢 Ping ${unvotedIds.length} Người Chưa Vote sang #${pingTargetChannel.name}`.slice(0, 80))
                         .setStyle(ButtonStyle.Danger)
                 );
                 await interaction.editReply({ embeds: [embed], components: [row] });
             }
 
         } catch (err) {
-            console.error('Lỗi khi chạy /check-vote:', err);
-            return interaction.editReply('❌ Đã xảy ra lỗi khi kiểm tra danh sách. Hãy chắc chắn bạn đã bật **Server Members Intent** cho bot trên Discord Developer Portal!');
+            console.error(`Lỗi chi tiết tại /check-vote [${currentStep}]:`, err);
+            const errorDetail = [
+                `❌ **LỖI KHI CHẠY LỆNH \`/check-vote\`**`,
+                `• **Bước bị lỗi:** \`${currentStep}\``,
+                `• **Tên lỗi:** \`${err.name || 'Error'}\``,
+                `• **Mã lỗi (Code):** \`${err.code || 'Không có'}\``,
+                `• **Chi tiết:** \`\`\`${err.message || String(err)}\`\`\``
+            ].join('\n');
+
+            return interaction.editReply(errorDetail.slice(0, 1990));
         }
     }
 });
 
-// --- VÒNG LẶP KIỂM TRA MỖI 30 GIÂY (SCRIM + NHẮC VOTE ĐỊNH KỲ) ---
+// --- VÒNG LẶP KIỂM TRA MỖI 30 GIÂY ---
 
 setInterval(async () => {
     const data = loadData();
@@ -827,12 +865,11 @@ setInterval(async () => {
     const vnNow = getNowVN();
     const currentHour = vnNow.getUTCHours();
     const currentMinute = vnNow.getUTCMinutes();
-    const currentDayOfWeek = vnNow.getUTCDay(); // 0 (CN) -> 6 (T7)
+    const currentDayOfWeek = vnNow.getUTCDay();
     const todayStr = getTodayDateStringVN();
 
     let hasChanges = false;
 
-    // 1. Kiểm tra nhắc mở vote Scrim
     for (const scrim of data.scrims) {
         if (!scrim.notified && now >= scrim.remindTimestamp) {
             const guildConfig = data.guilds[scrim.guildId];
@@ -870,12 +907,10 @@ setInterval(async () => {
         }
     }
 
-    // Dọn dẹp Scrim đã qua hơn 24h
     const prevScrimLen = data.scrims.length;
     data.scrims = data.scrims.filter(s => s.matchTimestamp > (now - 86400000));
     if (data.scrims.length !== prevScrimLen) hasChanges = true;
 
-    // 2. Kiểm tra nhắc vote Bang Chiến tự động lặp lại
     for (const rem of data.voteReminders) {
         if (rem.lastTriggeredDateVN === todayStr) continue;
         if (rem.hour !== currentHour || rem.minute !== currentMinute) continue;
