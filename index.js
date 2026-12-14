@@ -318,21 +318,45 @@ function isSurveyMessage(msg) {
     return false;
 }
 
+// Lấy toàn bộ người vote của một đáp án Poll có phân trang để không bị thiếu người
+async function fetchAllPollAnswerVoters(answer) {
+    const votersMap = new Map();
+    let afterId;
+
+    while (true) {
+        const options = { limit: 100 };
+        if (afterId) options.after = afterId;
+
+        const batch = await answer.fetchVoters(options);
+        if (!batch || batch.size === 0) break;
+
+        for (const [id, user] of batch) {
+            votersMap.set(id, user);
+        }
+
+        if (batch.size < 100) break;
+        afterId = batch.lastKey();
+        if (!afterId) break;
+    }
+
+    return votersMap;
+}
+
 // Thu thập toàn bộ người đã bấm khảo sát / vote (Discord Poll, Reaction, hoặc tên/ID trong nội dung)
 async function collectSurveyVoters(targetMessage) {
     const votedIds = new Set();
     const votedNames = new Set();
 
-    // 1. Lấy người đã bấm chọn trên Discord Poll
+    // 1. Lấy đủ tất cả người đã bấm chọn trên Discord Poll (có phân trang)
     if (targetMessage.poll && targetMessage.poll.answers) {
         for (const answer of targetMessage.poll.answers.values()) {
             try {
-                const voters = await answer.fetchVoters();
+                const voters = await fetchAllPollAnswerVoters(answer);
                 for (const [, user] of voters) {
                     if (!user.bot) votedIds.add(user.id);
                 }
             } catch (pollErr) {
-                console.warn('Không thể tải danh sách voter của poll:', pollErr.message);
+                console.warn('Không thể tải đầy đủ danh sách voter của poll:', pollErr.message);
             }
         }
     }
@@ -341,9 +365,19 @@ async function collectSurveyVoters(targetMessage) {
     if (targetMessage.reactions && targetMessage.reactions.cache.size > 0) {
         for (const reaction of targetMessage.reactions.cache.values()) {
             try {
-                const users = await reaction.users.fetch();
-                for (const [, user] of users) {
-                    if (!user.bot) votedIds.add(user.id);
+                let afterUserId;
+                while (true) {
+                    const opts = { limit: 100 };
+                    if (afterUserId) opts.after = afterUserId;
+                    const users = await reaction.users.fetch(opts);
+                    if (!users || users.size === 0) break;
+
+                    for (const [, user] of users) {
+                        if (!user.bot) votedIds.add(user.id);
+                    }
+                    if (users.size < 100) break;
+                    afterUserId = users.lastKey();
+                    if (!afterUserId) break;
                 }
             } catch (reactErr) {
                 console.warn('Không thể tải người thả reaction:', reactErr.message);
