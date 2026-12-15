@@ -12,7 +12,9 @@ const {
     PermissionFlagsBits,
     ActionRowBuilder,
     ButtonBuilder,
-    ButtonStyle
+    ButtonStyle,
+    ChannelSelectMenuBuilder,
+    ChannelType
 } = require('discord.js');
 
 const client = new Client({
@@ -158,7 +160,7 @@ const commands = [
 
     new SlashCommandBuilder()
         .setName('check-vote')
-        .setDescription('Check khảo sát xem ai trong Role chưa bấm khảo sát và ping kèm lời nhắn')
+        .setDescription('Check khảo sát xem ai trong Role đã vote gì, ai chưa vote và ping kèm lời nhắn')
         .addRoleOption(option =>
             option.setName('role')
                 .setDescription('Role cần kiểm tra ai chưa bấm khảo sát')
@@ -177,7 +179,7 @@ const commands = [
                 .setRequired(false))
         .addChannelOption(option =>
             option.setName('kenh_gui_ping')
-                .setDescription('Kênh sẽ gửi ping kèm lời nhắn cho người chưa bấm (bỏ trống = kênh hiện tại)')
+                .setDescription('Kênh mặc định sẽ gửi ping kèm lời nhắn (có thể đổi lại ở nút bên dưới)')
                 .setRequired(false))
         .addStringOption(option =>
             option.setName('loi_nhan')
@@ -201,7 +203,7 @@ const rest = new REST({ version: '10' }).setToken(process.env.TOKEN);
     }
 })();
 
-// Bộ nhớ tạm lưu thông tin nút bấm Ping (kênh đích + lời nhắn)
+// Bộ nhớ tạm lưu thông tin nút bấm Ping (kênh đích + lời nhắn + danh sách chưa vote)
 const pendingCallouts = new Map();
 
 // --- CÁC HÀM TIỆN ÍCH THỜI GIAN (MÚI GIỜ VN UTC+7) ---
@@ -296,6 +298,37 @@ async function sendCalloutToChannel(targetChannel, headerText, userIds) {
     }
 }
 
+// Hàm thêm nhiều field tự động chia nhỏ nếu vượt quá giới hạn 1024 ký tự của Embed
+function appendChunkedField(embed, baseTitle, lines, emptyText = 'Không có') {
+    if (!lines || lines.length === 0) {
+        embed.addFields({ name: baseTitle, value: emptyText });
+        return;
+    }
+
+    let currentChunk = '';
+    let part = 1;
+
+    for (const line of lines) {
+        if ((currentChunk + '\n' + line).length > 1000) {
+            embed.addFields({
+                name: part === 1 ? baseTitle : `${baseTitle} (tiếp)`,
+                value: currentChunk
+            });
+            currentChunk = line;
+            part++;
+        } else {
+            currentChunk = currentChunk ? `${currentChunk}\n${line}` : line;
+        }
+    }
+
+    if (currentChunk) {
+        embed.addFields({
+            name: part === 1 ? baseTitle : `${baseTitle} (tiếp)`,
+            value: currentChunk
+        });
+    }
+}
+
 // Kiểm tra tin nhắn có phải khảo sát / phiếu bầu không
 function isSurveyMessage(msg) {
     if (!msg) return false;
@@ -342,18 +375,28 @@ async function fetchAllPollAnswerVoters(answer) {
     return votersMap;
 }
 
-// Thu thập toàn bộ người đã bấm khảo sát / vote (Discord Poll, Reaction, hoặc tên/ID trong nội dung)
+// Thu thập toàn bộ người đã bấm khảo sát / vote + chi tiết họ đã chọn đáp án nào
 async function collectSurveyVoters(targetMessage) {
     const votedIds = new Set();
     const votedNames = new Set();
+    // Map<string, Set<string>>: tên lựa chọn -> tập User ID đã chọn
+    const votesByChoice = new Map();
 
-    // 1. Lấy đủ tất cả người đã bấm chọn trên Discord Poll (có phân trang)
+    // 1. Lấy đủ tất cả người đã bấm chọn trên Discord Poll theo từng đáp án
     if (targetMessage.poll && targetMessage.poll.answers) {
         for (const answer of targetMessage.poll.answers.values()) {
             try {
+                const answerLabel = answer.text || `Lựa chọn #${answer.id}`;
+                if (!votesByChoice.has(answerLabel)) {
+                    votesByChoice.set(answerLabel, new Set());
+                }
+
                 const voters = await fetchAllPollAnswerVoters(answer);
                 for (const [, user] of voters) {
-                    if (!user.bot) votedIds.add(user.id);
+                    if (!user.bot) {
+                        votedIds.add(user.id);
+                        votesByChoice.get(answerLabel).add(user.id);
+                    }
                 }
             } catch (pollErr) {
                 console.warn('Không thể tải đầy đủ danh sách voter của poll:', pollErr.message);
@@ -361,10 +404,15 @@ async function collectSurveyVoters(targetMessage) {
         }
     }
 
-    // 2. Lấy người đã thả reaction nếu khảo sát dùng reaction
+    // 2. Lấy người đã thả reaction theo từng emoji nếu khảo sát dùng reaction
     if (targetMessage.reactions && targetMessage.reactions.cache.size > 0) {
         for (const reaction of targetMessage.reactions.cache.values()) {
             try {
+                const reactLabel = reaction.emoji.toString();
+                if (!votesByChoice.has(reactLabel)) {
+                    votesByChoice.set(reactLabel, new Set());
+                }
+
                 let afterUserId;
                 while (true) {
                     const opts = { limit: 100 };
@@ -373,7 +421,10 @@ async function collectSurveyVoters(targetMessage) {
                     if (!users || users.size === 0) break;
 
                     for (const [, user] of users) {
-                        if (!user.bot) votedIds.add(user.id);
+                        if (!user.bot) {
+                            votedIds.add(user.id);
+                            votesByChoice.get(reactLabel).add(user.id);
+                        }
                     }
                     if (users.size < 100) break;
                     afterUserId = users.lastKey();
@@ -406,30 +457,91 @@ async function collectSurveyVoters(targetMessage) {
         if (cleanName) votedNames.add(cleanName);
     }
 
-    return { votedIds, votedNames };
+    return { votedIds, votedNames, votesByChoice };
+}
+
+// Tạo các hàng nút + menu chọn kênh ping dưới Embed kết quả
+function buildPingActionRows(calloutId, unvotedCount, targetChannelName) {
+    const channelSelectRow = new ActionRowBuilder().addComponents(
+        new ChannelSelectMenuBuilder()
+            .setCustomId(`select_ping_channel_${calloutId}`)
+            .setPlaceholder(`📌 Đổi kênh nhận Ping (Hiện tại: #${targetChannelName})`.slice(0, 100))
+            .setChannelTypes([
+                ChannelType.GuildText,
+                ChannelType.GuildAnnouncement,
+                ChannelType.PublicThread,
+                ChannelType.PrivateThread
+            ])
+            .setMinValues(1)
+            .setMaxValues(1)
+    );
+
+    const buttonRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+            .setCustomId(`ping_unvoted_${calloutId}`)
+            .setLabel(`📢 Ping kèm lời nhắn (${unvotedCount} người) → #${targetChannelName}`.slice(0, 80))
+            .setStyle(ButtonStyle.Danger)
+    );
+
+    return [channelSelectRow, buttonRow];
 }
 
 // --- XỬ LÝ SLASH COMMANDS ---
 
 client.on('interactionCreate', async interaction => {
-    // XỬ LÝ NÚT BẤM PING KÈM LỜI NHẮN TỪ LỆNH /check-vote
-    if (interaction.isButton() && interaction.customId.startsWith('ping_unvoted_')) {
-        const messageEmbed = interaction.message.embeds[0];
-        if (!messageEmbed) {
-            return interaction.reply({ content: '❌ Không tìm thấy dữ liệu danh sách chưa bấm khảo sát.', ephemeral: true });
+    // XỬ LÝ MENU CHỌN KÊNH PING BÊN DƯỚI KẾT QUẢ /check-vote
+    if (interaction.isChannelSelectMenu() && interaction.customId.startsWith('select_ping_channel_')) {
+        const calloutId = interaction.customId.replace('select_ping_channel_', '');
+        const savedInfo = pendingCallouts.get(calloutId);
+
+        if (!savedInfo) {
+            return interaction.reply({
+                content: '⚠️ Phiên chọn kênh này đã hết hạn (sau 15 phút). Hãy chạy lại `/check-vote` nhé!',
+                ephemeral: true
+            });
         }
 
-        // Chỉ trích xuất User ID từ các field danh sách chưa bấm khảo sát
-        const fieldsText = (messageEmbed.fields || []).map(f => f.value).join('\n');
-        const userIds = Array.from(new Set(
-            [...fieldsText.matchAll(/<@!?(\d+)>/g)].map(m => m[1])
-        ));
+        const selectedChannel = interaction.channels.first();
+        if (!selectedChannel || !selectedChannel.isTextBased()) {
+            return interaction.reply({ content: '❌ Vui lòng chọn một kênh văn bản hợp lệ!', ephemeral: true });
+        }
+
+        savedInfo.targetChannelId = selectedChannel.id;
+        savedInfo.targetChannelName = selectedChannel.name;
+        pendingCallouts.set(calloutId, savedInfo);
+
+        const updatedRows = buildPingActionRows(calloutId, savedInfo.unvotedIds.length, selectedChannel.name);
+        await interaction.update({ components: updatedRows });
+        return;
+    }
+
+    // XỬ LÝ NÚT BẤM PING KÈM LỜI NHẮN TỪ LỆNH /check-vote
+    if (interaction.isButton() && interaction.customId.startsWith('ping_unvoted_')) {
+        const calloutId = interaction.customId.replace('ping_unvoted_', '');
+        const savedInfo = pendingCallouts.get(calloutId);
+
+        let userIds = savedInfo?.unvotedIds || [];
+
+        // Dự phòng nếu bot vừa restart: chỉ đọc từ các field tiêu đề bắt đầu bằng "⚠️ Chưa bấm khảo sát"
+        if (userIds.length === 0) {
+            const messageEmbed = interaction.message.embeds[0];
+            if (!messageEmbed) {
+                return interaction.reply({ content: '❌ Không tìm thấy dữ liệu danh sách chưa bấm khảo sát.', ephemeral: true });
+            }
+            const unvotedFieldsText = (messageEmbed.fields || [])
+                .filter(f => f.name && f.name.startsWith('⚠️ Chưa bấm khảo sát'))
+                .map(f => f.value)
+                .join('\n');
+
+            userIds = Array.from(new Set(
+                [...unvotedFieldsText.matchAll(/<@!?(\d+)>/g)].map(m => m[1])
+            ));
+        }
 
         if (userIds.length === 0) {
             return interaction.reply({ content: '✅ Không có ai trong danh sách chưa bấm khảo sát!', ephemeral: true });
         }
 
-        const savedInfo = pendingCallouts.get(interaction.customId);
         const targetChannelId = savedInfo?.targetChannelId || interaction.channelId;
         const customMessage = savedInfo?.customMessage || 'Anh em có tên dưới đây vào bấm khảo sát giúp mình nha!';
         const boardLink = savedInfo?.boardLink || '';
@@ -445,7 +557,7 @@ client.on('interactionCreate', async interaction => {
         const disabledRow = new ActionRowBuilder().addComponents(
             new ButtonBuilder()
                 .setCustomId('ping_done')
-                .setLabel(`Đã ping kèm lời nhắn (${userIds.length} người)`)
+                .setLabel(`✅ Đã ping kèm lời nhắn (${userIds.length} người) → #${targetChannel.name}`.slice(0, 80))
                 .setStyle(ButtonStyle.Secondary)
                 .setDisabled(true)
         );
@@ -457,7 +569,7 @@ client.on('interactionCreate', async interaction => {
         const header = `📢 **NHẮC BẤM KHẢO SÁT** (Bởi <@${interaction.user.id}>):${titleLine}\n💬 **Lời nhắn:** ${customMessage}${linkLine}`;
 
         await sendCalloutToChannel(targetChannel, header, userIds);
-        pendingCallouts.delete(interaction.customId);
+        pendingCallouts.delete(calloutId);
 
         if (targetChannel.id !== interaction.channelId) {
             await interaction.followUp({
@@ -776,7 +888,7 @@ client.on('interactionCreate', async interaction => {
     }
 
     // ==========================================
-    // 8. LỆNH /check-vote (CHECK KHẢO SÁT THEO ROLE + KÊNH + PING KÈM LỜI NHẮN)
+    // 8. LỆNH /check-vote (CHECK KHẢO SÁT + HIỂN THỊ VOTE GÌ + CHỌN KÊNH Ở NÚT PING)
     // ==========================================
     if (interaction.commandName === 'check-vote') {
         await interaction.deferReply();
@@ -843,9 +955,9 @@ client.on('interactionCreate', async interaction => {
                 }
             }
 
-            // Bước 3: Kiểm tra ai trong Role đã bấm khảo sát / chưa bấm khảo sát
+            // Bước 3: Kiểm tra ai trong Role đã bấm khảo sát (và vote gì) / chưa bấm khảo sát
             currentStep = 'Kiểm tra danh sách người đã bấm khảo sát';
-            const { votedIds, votedNames } = await collectSurveyVoters(targetMessage);
+            const { votedIds, votedNames, votesByChoice } = await collectSurveyVoters(targetMessage);
 
             const votedMembers = [];
             const unvotedMembers = [];
@@ -867,7 +979,7 @@ client.on('interactionCreate', async interaction => {
                 }
             });
 
-            // Bước 4: Tạo Embed kết quả khảo sát
+            // Bước 4: Tạo Embed kết quả khảo sát (kèm chi tiết từng lựa chọn của người đã vote)
             currentStep = 'Tạo và gửi bảng kết quả Embed';
             const surveyTitle =
                 surveyTitleInput ||
@@ -883,7 +995,7 @@ client.on('interactionCreate', async interaction => {
                     `📌 **Khảo sát:** **${surveyTitle}**\n` +
                     `🎯 **Role kiểm tra:** <@&${targetRole.id}>\n` +
                     `📂 **Kênh khảo sát:** <#${boardChannel.id}> • [Mở tin nhắn](${boardLink})\n` +
-                    `📢 **Kênh nhận Ping:** <#${pingTargetChannel.id}>\n` +
+                    `📢 **Kênh nhận Ping mặc định:** <#${pingTargetChannel.id}>\n` +
                     `💬 **Lời nhắn kèm theo:** *${customCallout.replace(/\n/g, ' ')}*\n` +
                     `━━━━━━━━━━━━━━━━━━━━━━\n` +
                     `👥 **Tổng quân số Role:** \`${roleMembers.size}\` người\n` +
@@ -891,6 +1003,27 @@ client.on('interactionCreate', async interaction => {
                     `❌ **Chưa bấm khảo sát:** \`${unvotedMembers.length}\` người`
                 )
                 .setTimestamp();
+
+            // Hiển thị chi tiết những người trong Role đã vote từng đáp án nào
+            if (votesByChoice.size > 0) {
+                for (const [choiceLabel, choiceUserIds] of votesByChoice.entries()) {
+                    const roleVotersForChoice = votedMembers.filter(m => choiceUserIds.has(m.id));
+                    const voterLines = roleVotersForChoice.map((m, idx) => `${idx + 1}. <@${m.id}>`);
+                    appendChunkedField(
+                        embed,
+                        `✅ Đã vote: ${choiceLabel} (${roleVotersForChoice.length} người)`,
+                        voterLines,
+                        '*Chưa có ai trong role chọn mục này*'
+                    );
+                }
+            } else if (votedMembers.length > 0) {
+                const votedLines = votedMembers.map((m, idx) => `${idx + 1}. <@${m.id}>`);
+                appendChunkedField(
+                    embed,
+                    `✅ Đã bấm khảo sát (${votedMembers.length} người)`,
+                    votedLines
+                );
+            }
 
             if (unvotedMembers.length === 0) {
                 embed.addFields({
@@ -901,27 +1034,11 @@ client.on('interactionCreate', async interaction => {
             }
 
             const unvotedTags = unvotedMembers.map((m, idx) => `${idx + 1}. <@${m.id}>`);
-            let currentChunk = '';
-            let part = 1;
-
-            for (const line of unvotedTags) {
-                if ((currentChunk + '\n' + line).length > 1000) {
-                    embed.addFields({
-                        name: part === 1 ? `⚠️ Chưa bấm khảo sát (${unvotedMembers.length} người)` : `⚠️ Chưa bấm khảo sát (tiếp)`,
-                        value: currentChunk
-                    });
-                    currentChunk = line;
-                    part++;
-                } else {
-                    currentChunk = currentChunk ? `${currentChunk}\n${line}` : line;
-                }
-            }
-            if (currentChunk) {
-                embed.addFields({
-                    name: part === 1 ? `⚠️ Chưa bấm khảo sát (${unvotedMembers.length} người)` : `⚠️ Chưa bấm khảo sát (tiếp)`,
-                    value: currentChunk
-                });
-            }
+            appendChunkedField(
+                embed,
+                `⚠️ Chưa bấm khảo sát (${unvotedMembers.length} người)`,
+                unvotedTags
+            );
 
             const unvotedIds = unvotedMembers.map(m => m.id);
 
@@ -938,23 +1055,20 @@ client.on('interactionCreate', async interaction => {
                     });
                 }
             } else {
-                const buttonId = `ping_unvoted_${Date.now()}`;
-                pendingCallouts.set(buttonId, {
+                const calloutId = `${Date.now()}`;
+                pendingCallouts.set(calloutId, {
                     targetChannelId: pingTargetChannel.id,
+                    targetChannelName: pingTargetChannel.name,
                     customMessage: customCallout,
                     boardLink: boardLink,
-                    surveyTitle: surveyTitle
+                    surveyTitle: surveyTitle,
+                    unvotedIds: unvotedIds
                 });
                 // Tự dọn bộ nhớ nút bấm sau 15 phút
-                setTimeout(() => pendingCallouts.delete(buttonId), 15 * 60 * 1000);
+                setTimeout(() => pendingCallouts.delete(calloutId), 15 * 60 * 1000);
 
-                const row = new ActionRowBuilder().addComponents(
-                    new ButtonBuilder()
-                        .setCustomId(buttonId)
-                        .setLabel(`📢 Ping kèm lời nhắn (${unvotedIds.length} người) → #${pingTargetChannel.name}`.slice(0, 80))
-                        .setStyle(ButtonStyle.Danger)
-                );
-                await interaction.editReply({ embeds: [embed], components: [row] });
+                const actionRows = buildPingActionRows(calloutId, unvotedIds.length, pingTargetChannel.name);
+                await interaction.editReply({ embeds: [embed], components: actionRows });
             }
 
         } catch (err) {
