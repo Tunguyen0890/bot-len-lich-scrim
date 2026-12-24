@@ -14,8 +14,7 @@ const {
     ButtonBuilder,
     ButtonStyle,
     ChannelSelectMenuBuilder,
-    ChannelType,
-    AttachmentBuilder
+    ChannelType
 } = require('discord.js');
 
 const client = new Client({
@@ -56,11 +55,13 @@ function saveData(data) {
 
 
 // ============================================================
-// MODULE GACHA GIÁM THƯỞNG THẠCH & KỲ THƯỞNG THẠCH (TÍCH HỢP)
-// Dữ liệu lưu riêng tại ./data/gacha_data.json (không đụng chạm scrims.json)
+// MODULE GACHA THẦN THẠCH GIÁM HOA (ẢNH GỐC CHÍNH THỨC - NO AI)
+// • 100% ảnh/GIF gốc từ VNGGames CDN, NetEase (h.163.com), Douyu, Bilibili
+// • KHÔNG cần thư mục assets/ — chỉ cần up 1 file index.js duy nhất!
+// • Đã sửa quyền Admin: nhận ADMIN_IDS, Chủ Server, Administrator & ManageGuild
+// • Dữ liệu lưu riêng tại ./data/gacha_data.json (không đụng chạm scrims.json)
 // ============================================================
 const GACHA_DATA_FILE = path.join(DATA_DIR, 'gacha_data.json');
-const GACHA_ASSETS_DIR = path.join(__dirname, 'assets');
 const GACHA_PULL_COST = 180; // 180 Văn Ngọc / lượt
 const GACHA_DAILY_JADE = 900; // Điểm danh mỗi ngày
 const GACHA_DAILY_COOLDOWN_MS = 24 * 60 * 60 * 1000;
@@ -71,61 +72,73 @@ const GACHA_ADMIN_IDS = (process.env.ADMIN_IDS || '')
     .map(s => s.trim())
     .filter(Boolean);
 
-// Tuỳ chọn: điền link GIF động công khai nếu muốn hiện GIF khi đập đá
-const GACHA_GIFS = {
-    TS: '',
-    QS: '',
-    FS: ''
+// Ảnh & GIF GỐC CHÍNH THỨC từ Nghịch Thủy Hàn (VNGGames / NetEase)
+const GACHA_IMG_URLS = {
+    // GIF Bỉ Ngạn Hoa chính thức từ NetEase (h.163.com)
+    gif_bi_ngan: 'https://nie.res.netease.com/r/pic/20240726/5b315775-5b57-47f4-97fa-1c35e46c68ca.gif',
+    // Màn hình Xem trước Thiên Thưởng chính thức (VNGGames)
+    banner_thien_thuong: 'https://cdn-mainsite-aka.vnggames.com/upload/nghichthuyhan/source/TinTuc/2025-09-210-cam-1-ty-trong-tay-ban-co-the-choi/naptien2.webp',
+    // Tường Thụy Bỉ Ngạn (in-game screenshot)
+    bi_ngan_phuong_hoa: 'https://sta-op.douyucdn.cn/douyu-vrp-admin/2023/09/27/67f74ea2eee22ead12c6dff65eca9b56.png',
+    // Tường Thụy Bạch Lộc - Nam Sơn Tuyết (in-game screenshot)
+    bach_loc: 'https://i1.hdslb.com/bfs/archive/8b3f2093f5f578ef9a020b02a1b41580148a675f.jpg@1280w_720h',
+    // Kiểu tóc Thiên Thưởng chính thức (VNGGames)
+    toc_thien_thuong: 'https://cdn-mainsite-aka.vnggames.com/upload/nghichthuyhan/source/News2/2026-11/623-ngoai-trang-ung-long-chuoc-kim/ngoai-trang-0611-14.jpg',
+    // Ngoại trang Thiên Thưởng chính thức (VNGGames)
+    ngoai_trang_ts: 'https://cdn-mainsite-aka.vnggames.com/upload/nghichthuyhan/source/NgoaiTrang/2026-02-353-he-lo-danh-sach-ngoai-trang-ra-mat/4.webp',
+    // Bối cảnh giang hồ chính thức (VNGGames)
+    banner_ky_thuong: 'https://cdn-mainsite-aka.vnggames.com/upload/nghichthuyhan/source/News/b3.png',
+    // Banner sự kiện / shop chính thức (VNGGames)
+    banner_shop: 'https://cdn-mainsite-aka.vnggames.com/upload/nghichthuyhan/source/PhienBan/1-2-3/461-thong-bao-cap-nhat-phien-ban-1-2-3/coverf-16x9.webp'
 };
 
-const GACHA_IMG_FILES = {
-    ts_stone: 'ts_stone.png',
-    chisel: 'chisel.png',
-    mount: 'mount.png',
-    hair: 'hair.png',
-    qs_stone: 'qs_stone.png',
-    dye: 'dye.png'
-};
-
+// Bể thưởng đúng theo tooltip Đá Thiên Thưởng & Thưởng Giám Thạch trong video 1.3.2
 const GACHA_POOL = {
     TS: [
-        { id: 'ts_stone', name: 'Đá Thiên Thưởng', weight: 58, img: 'ts_stone', tsValue: 1 },
-        { id: 'ts_deer', name: 'Tường Thụy: Bạch Lộc (Nam Sơn Tuyết)', weight: 5, img: 'mount', dupTs: 3 },
-        { id: 'ts_castle', name: 'Tường Thụy: Thận Yên Bằng Hư Khuyết', weight: 4, img: 'mount', dupTs: 3 },
-        { id: 'ts_cat', name: 'Tường Thụy: Mèo Phù Thủy-Hựu Dạ Miên', weight: 4, img: 'mount', dupTs: 3 },
-        { id: 'ts_qilin', name: 'Kỳ Lân Thiên Thưởng [Trục Yển Nguyệt]', weight: 3, img: 'mount', dupTs: 3 },
-        { id: 'ts_hair_1', name: 'Tóc Thiên Thưởng: [Thiên Kỳ]', weight: 7, img: 'hair', dupTs: 1 },
-        { id: 'ts_hair_2', name: 'Tóc Thiên Thưởng: [Phong Hoa]', weight: 6, img: 'hair', dupTs: 1 },
-        { id: 'ts_hair_3', name: 'Tóc Thiên Thưởng: [Toái Tiêu]', weight: 5, img: 'hair', dupTs: 1 },
-        { id: 'ts_wpn_1', name: 'Vũ Khí Thiên Thưởng: [Tinh Sóc Cửu Thiên]', weight: 4, img: 'chisel', dupTs: 1 },
-        { id: 'ts_wpn_2', name: 'Vũ Khí Thiên Thưởng: [Huyễn Khu Quy Kỳ]', weight: 4, img: 'chisel', dupTs: 1 }
+        { id: 'ts_stone', name: 'Đá Thiên Thưởng', weight: 60, img: 'banner_thien_thuong', tsValue: 1 },
+        { id: 'bi_ngan_phuong_hoa', name: 'Tường Thụy: Bỉ Ngạn Phương Hoa', weight: 4, img: 'bi_ngan_phuong_hoa', dupTs: 3 },
+        { id: 'pham_tinh_thuc_hoa', name: 'Tường Thụy: Phạm Tinh Thực Hoa', weight: 4, img: 'banner_thien_thuong', dupTs: 3 },
+        { id: 'truong_kinh_thien_buc', name: 'Hộp Quà Trướng Kính Thiên Bức', weight: 5, img: 'ngoai_trang_ts', dupTs: 1 },
+        { id: 'toc_thuy_mo_tu', name: 'Kiểu Tóc: Thủy Mộ Tư', weight: 6, img: 'toc_thien_thuong', dupTs: 1 },
+        { id: 'toc_thien_quan', name: 'Kiểu Tóc: Thiên Quân', weight: 6, img: 'toc_thien_thuong', dupTs: 1 },
+        { id: 'duoi_hau', name: 'Phụ Kiện: Đuôi Hầu', weight: 4, img: 'ngoai_trang_ts', dupTs: 1 },
+        { id: 'but_hy_ngan_ha', name: 'Bút Hỷ Ngân Hà', weight: 5, img: 'banner_thien_thuong', dupTs: 1 },
+        { id: 'quynh_hoa_thanh_ho', name: 'Quỳnh Hoa Thanh Hồ', weight: 4, img: 'ngoai_trang_ts', dupTs: 1 },
+        { id: 'bach_loc', name: 'Tường Thụy: Nam Sơn Tuyết (Bạch Lộc)', weight: 2, img: 'bach_loc', dupTs: 3 }
     ],
     QS: [
-        { id: 'qs_stone', name: 'Đá Kỳ Thưởng x15', weight: 42, img: 'qs_stone', qsValue: 15 },
-        { id: 'qs_gentle', name: 'Thú Cưỡi: Thân Sĩ', weight: 10, img: 'mount', dupQs: 30 },
-        { id: 'qs_duck', name: 'Thú Cưỡi: Phi Áp', weight: 10, img: 'mount', dupQs: 30 },
-        { id: 'qs_cloud', name: 'Tường Thụy: Đằng Vân Trục Nhật', weight: 6, img: 'mount', dupQs: 45 },
-        { id: 'qs_bg', name: 'Hình Nền: Đào Mãn Xuân Hồi', weight: 11, img: 'qs_stone', dupQs: 18 },
-        { id: 'qs_pose', name: 'Động Tác: Vì Thắng Hoan Hô', weight: 11, img: 'hair', dupQs: 12 },
-        { id: 'qs_dye_set', name: 'Diệu Nhiễm: Bộ Hoa Khai Thời Tiết', weight: 10, img: 'dye', dupQs: 15 }
+        { id: 'qs_stone_20', name: 'Đá Kỳ Thưởng x20', weight: 38, img: 'banner_ky_thuong', qsValue: 20 },
+        { id: 'qs_stone_60', name: 'Đá Kỳ Thưởng x60', weight: 10, img: 'banner_ky_thuong', qsValue: 60 },
+        { id: 'qs_earring', name: 'Bông Tai Hiếm (Kỳ Thưởng)', weight: 12, img: 'toc_thien_thuong', dupQs: 20 },
+        { id: 'qs_gentle', name: 'Thú Cưỡi: Thân Sĩ', weight: 8, img: 'bach_loc', dupQs: 30 },
+        { id: 'qs_duck', name: 'Thú Cưỡi: Phi Áp', weight: 8, img: 'banner_shop', dupQs: 30 },
+        { id: 'qs_cloud', name: 'Tường Thụy: Đằng Vân Trục Nhật', weight: 6, img: 'banner_thien_thuong', dupQs: 45 },
+        { id: 'qs_bg', name: 'Hình Nền: Đào Mãn Xuân Hồi', weight: 9, img: 'banner_ky_thuong', dupQs: 18 },
+        { id: 'qs_dye_set', name: 'Diệu Nhiễm: Bộ Hoa Khai Thời Tiết', weight: 9, img: 'ngoai_trang_ts', dupQs: 15 }
     ],
     FS: [
-        { id: 'fs_jade_dye', name: 'Nhuộm Ngọc Hoa', weight: 22, img: 'dye' },
-        { id: 'fs_silk_dye', name: 'Nhuộm Khinh Dung', weight: 24, img: 'dye' },
-        { id: 'fs_sand', name: 'Giải Ngọc Sa', weight: 16, img: 'qs_stone' },
-        { id: 'fs_ticket', name: 'Tầm Hiệp Thiếp', weight: 14, img: 'chisel' },
-        { id: 'fs_neigong', name: 'Hộp Báu Nội Công', weight: 14, img: 'ts_stone' },
-        { id: 'fs_silver', name: 'Ngân Phiếu x20,000', weight: 10, img: 'qs_stone' }
+        { id: 'fs_khinh_dung', name: 'Nhuộm Khinh Dung', weight: 24, img: 'banner_ky_thuong' },
+        { id: 'fs_ngoc_hoa', name: 'Nhuộm Ngọc Hoa', weight: 20, img: 'banner_ky_thuong' },
+        { id: 'fs_giai_ngoc_sa', name: 'Giải Ngọc Sa', weight: 16, img: 'banner_ky_thuong' },
+        { id: 'fs_tam_hiep_thiep', name: 'Tầm Hiệp Thiếp', weight: 12, img: 'banner_ky_thuong' },
+        { id: 'fs_phao_hoa', name: 'Pháo Hoa Đỏ', weight: 10, img: 'gif_bi_ngan' },
+        { id: 'fs_noi_cong', name: 'Hộp Báu Nội Công', weight: 10, img: 'banner_ky_thuong' },
+        { id: 'fs_ngan_phieu', name: 'Ngân Phiếu x20,000', weight: 8, img: 'banner_ky_thuong' }
     ]
 };
 
 const GACHA_SHOP_ITEMS = [
-    { id: 'toc_thien_ky', name: 'Tóc Thiên Thưởng: [Thiên Kỳ]', costType: 'TS', cost: 1, img: 'hair' },
-    { id: 'vukhi_tinh_soc', name: 'Vũ Khí Thiên Thưởng: [Tinh Sóc Cửu Thiên]', costType: 'TS', cost: 1, img: 'chisel' },
-    { id: 'bach_loc', name: 'Tường Thụy: Nam Sơn Tuyết (Bạch Lộc)', costType: 'TS', cost: 3, img: 'mount' },
-    { id: 'dang_van', name: 'Tường Thụy: Đằng Vân Trục Nhật', costType: 'QS', cost: 328, img: 'mount' },
-    { id: 'nen_dao_man', name: 'Hình Nền: Đào Mãn Xuân Hồi', costType: 'QS', cost: 98, img: 'qs_stone' },
-    { id: 'dong_tac_hoan_ho', name: 'Động Tác: Vì Thắng Hoan Hô', costType: 'QS', cost: 28, img: 'hair' }
+    { id: 'bi_ngan_phuong_hoa', name: 'Tường Thụy: Bỉ Ngạn Phương Hoa', costType: 'TS', cost: 3, img: 'bi_ngan_phuong_hoa' },
+    { id: 'pham_tinh_thuc_hoa', name: 'Tường Thụy: Phạm Tinh Thực Hoa', costType: 'TS', cost: 3, img: 'banner_thien_thuong' },
+    { id: 'truong_kinh_thien_buc', name: 'Hộp Quà Trướng Kính Thiên Bức', costType: 'TS', cost: 1, img: 'ngoai_trang_ts' },
+    { id: 'toc_thuy_mo_tu', name: 'Kiểu Tóc: Thủy Mộ Tư', costType: 'TS', cost: 1, img: 'toc_thien_thuong' },
+    { id: 'toc_thien_quan', name: 'Kiểu Tóc: Thiên Quân', costType: 'TS', cost: 1, img: 'toc_thien_thuong' },
+    { id: 'but_hy_ngan_ha', name: 'Bút Hỷ Ngân Hà', costType: 'TS', cost: 1, img: 'banner_thien_thuong' },
+    { id: 'quynh_hoa_thanh_ho', name: 'Quỳnh Hoa Thanh Hồ', costType: 'TS', cost: 1, img: 'ngoai_trang_ts' },
+    { id: 'bach_loc', name: 'Tường Thụy: Nam Sơn Tuyết (Bạch Lộc)', costType: 'TS', cost: 3, img: 'bach_loc' },
+    { id: 'dang_van', name: 'Tường Thụy: Đằng Vân Trục Nhật', costType: 'QS', cost: 328, img: 'banner_thien_thuong' },
+    { id: 'nen_dao_man', name: 'Hình Nền: Đào Mãn Xuân Hồi', costType: 'QS', cost: 98, img: 'banner_ky_thuong' },
+    { id: 'dye_hoa_khai', name: 'Diệu Nhiễm: Bộ Hoa Khai Thời Tiết', costType: 'QS', cost: 48, img: 'ngoai_trang_ts' }
 ];
 
 const GACHA_CMD_NAMES = new Set([
@@ -180,15 +193,14 @@ function getGachaUser(gdb, userId) {
 
 function isGachaAdmin(interaction) {
     if (GACHA_ADMIN_IDS.includes(interaction.user.id)) return true;
+    if (interaction.guild?.ownerId === interaction.user.id) return true;
     if (interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) return true;
+    if (interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return true;
     return false;
 }
 
-function makeGachaAttachment(imgKey) {
-    const filename = GACHA_IMG_FILES[imgKey] || GACHA_IMG_FILES.ts_stone;
-    const fullPath = path.join(GACHA_ASSETS_DIR, filename);
-    if (!fs.existsSync(fullPath)) return null;
-    return new AttachmentBuilder(fullPath, { name: filename });
+function gachaImgUrl(key) {
+    return GACHA_IMG_URLS[key] || GACHA_IMG_URLS.banner_thien_thuong;
 }
 
 function gachaWeightedPick(arr) {
@@ -249,7 +261,7 @@ function gachaRollOnce(gdb, user, poolType) {
         rarity = 'TS';
         if (buffMult > 1) note = `Buff x${buffMult.toFixed(1)}`;
         else if (p.ts >= 159) note = `Soft Pity (${p.ts + 1})`;
-        else note = 'Nhân phẩm bùng nổ!';
+        else note = 'Nổ sớm!';
     } else if (p.qs >= 19) {
         rarity = 'QS';
         note = 'Bảo hiểm Kỳ Thưởng 20';
@@ -341,57 +353,67 @@ async function handleGachaCommand(interaction) {
             const hasQS = results.some(r => r.rarity === 'QS');
             const highest = hasTS ? 'TS' : (hasQS ? 'QS' : 'FS');
 
-            const chiselFile = makeGachaAttachment('chisel');
+            // BƯỚC 1: GIF GỐC BỈ NGẠN HOA / HIỆU ỨNG CHỜ
             const waitEmbed = new EmbedBuilder()
-                .setTitle(`⚒️ ${interaction.user.displayName} đang Giám Thạch x${count}...`)
+                .setTitle(count === 50
+                    ? `🔥 ${interaction.user.displayName} — TOÀN LỰC XUẤT THỦ (x50)!`
+                    : `⚒️ ${interaction.user.displayName} đang Giám Thạch x${count}...`)
                 .setDescription(
-                    `Bể: **${poolType === 'bound' ? 'Đục Khóa (Giới Hạn)' : 'Đục Thường (Không Khóa)'}**\n` +
+                    `Bể: **Thiên Thưởng Kỳ Này — Bỉ Ngạn Phương Hoa** (${poolType === 'bound' ? 'Đục Khóa' : 'Đục Thường'})\n` +
                     `Chi phí: **${usedChisels}** Giám Thạch • **${needJade.toLocaleString('vi-VN')}** Văn Ngọc\n` +
-                    `*Đang vung Giám Thạch Thần Tạc, chờ linh khí tụ lại...*`
+                    `*Đang khai thạch, chờ Thần Thạch Giám Hoa...*`
                 )
-                .setColor(0x38D9A9);
+                .setImage(GACHA_IMG_URLS.gif_bi_ngan)
+                .setColor(0xE74C3C);
 
-            if (GACHA_GIFS[highest]) {
-                waitEmbed.setImage(GACHA_GIFS[highest]);
-            } else if (chiselFile) {
-                waitEmbed.setThumbnail('attachment://chisel.png');
-            }
+            await interaction.editReply({ embeds: [waitEmbed] });
+            await gachaSleep(1800);
 
-            await interaction.editReply({ embeds: [waitEmbed], files: chiselFile ? [chiselFile] : [] });
-            await gachaSleep(1400);
-
+            // BƯỚC 2: HIỂN THỊ KẾT QUẢ + ẢNH GỐC CHÍNH THỨC
             const rank = { TS: 3, QS: 2, FS: 1 };
             const badge = { TS: '🌟 **[THIÊN]**', QS: '🟣 **[KỲ]**', FS: '🔹 `[PHÀM]`' };
             const sorted = [...results].sort((a, b) => rank[b.rarity] - rank[a.rarity]);
             const bestPull = sorted[0];
 
-            const lines = sorted.slice(0, 15).map(r => {
-                const extra = r.note ? ` *(${r.note})*` : '';
-                return `${badge[r.rarity]} **${r.item.name}**${extra}`;
-            });
-            if (sorted.length > 15) {
-                lines.push(`...và **${sorted.length - 15}** vật phẩm khác (xem tại \`/tuido\`).`);
-            }
+            const tsGot = results.filter(r => r.rarity === 'TS').length;
+            const qsGot = results.filter(r => r.rarity === 'QS').length;
 
-            const bestImgFile = makeGachaAttachment(bestPull.item.img);
+            const rareLines = sorted
+                .filter(r => r.rarity !== 'FS')
+                .slice(0, 14)
+                .map(r => `${badge[r.rarity]} **${r.item.name}**${r.note ? ` *(${r.note})*` : ''}`);
+
+            const fsCounts = {};
+            for (const r of sorted.filter(x => x.rarity === 'FS')) {
+                fsCounts[r.item.name] = (fsCounts[r.item.name] || 0) + 1;
+            }
+            const fsSummary = Object.entries(fsCounts)
+                .map(([name, qty]) => `\`${name}\` ×${qty}`)
+                .join(' • ');
+
+            const descParts = [];
+            if (rareLines.length > 0) descParts.push(rareLines.join('\n'));
+            if (fsSummary) descParts.push(`\n**Phàm Thưởng:** ${fsSummary}`);
+
             const color = highest === 'TS' ? 0xF4C95D : (highest === 'QS' ? 0xB197FC : 0x4DABF7);
             const title = highest === 'TS'
-                ? `🌟 KIM QUANG PHÁ THẠCH! — ${interaction.user.displayName} (x${count})`
+                ? `🌟 THƯỞNG GIÁM THẠCH — NỔ ${tsGot} THIÊN THƯỞNG! (${interaction.user.displayName})`
                 : (highest === 'QS'
-                    ? `✨ TỬ QUANG XUẤT HIỆN! — ${interaction.user.displayName} (x${count})`
-                    : `🪨 Kết Quả Giám Thạch x${count} — ${interaction.user.displayName}`);
+                    ? `✨ THƯỞNG GIÁM THẠCH — ${qsGot} KỲ THƯỞNG (${interaction.user.displayName})`
+                    : `🪨 Thưởng Giám Thạch x${count} — ${interaction.user.displayName}`);
 
             const p = user.pity[poolType];
             const activeMult = getGachaBuffMult(gdb, user);
             const nextChance = (getGachaTsChance(p.ts, activeMult) * 100).toFixed(2);
+            const remainTs = 180 - p.ts;
 
             const resEmbed = new EmbedBuilder()
                 .setTitle(title)
-                .setDescription(lines.join('\n'))
+                .setDescription(descParts.join('\n'))
                 .addFields(
                     {
                         name: '🛡️ Bảo Hiểm Thiên Thưởng',
-                        value: `\`${p.ts}/180\` (${nextChance}%)\n${gachaProgressBar(p.ts, 180, 10)}`,
+                        value: `Còn **${remainTs}** lượt chắc chắn nổ (\`${p.ts}/180\` • ${nextChance}%)\n${gachaProgressBar(p.ts, 180, 10)}`,
                         inline: true
                     },
                     {
@@ -400,27 +422,20 @@ async function handleGachaCommand(interaction) {
                         inline: true
                     },
                     {
-                        name: '💰 Số dư còn lại',
+                        name: '💰 Tài nguyên hiện tại',
                         value: `**${user.vanNgoc.toLocaleString('vi-VN')}** Văn Ngọc • **${user.tsStones}** Đá TS • **${user.qsStones}** Đá QS`,
                         inline: false
                     }
                 )
+                .setImage(gachaImgUrl(bestPull.item.img))
                 .setColor(color)
                 .setFooter({
                     text: activeMult > 1
                         ? `Đang có Buff nhân phẩm x${activeMult.toFixed(1)}! • Bể ${poolType === 'bound' ? 'Khóa' : 'Thường'}`
-                        : `Bể ${poolType === 'bound' ? 'Đục Khóa' : 'Đục Thường'} • Nghịch Thủy Hàn`
+                        : `Thần Thạch Giám Hoa • Ảnh gốc Nghịch Thủy Hàn`
                 });
 
-            if (bestImgFile) {
-                const fname = GACHA_IMG_FILES[bestPull.item.img];
-                resEmbed.setThumbnail(`attachment://${fname}`);
-                if (highest === 'TS' || highest === 'QS') {
-                    resEmbed.setImage(`attachment://${fname}`);
-                }
-            }
-
-            return interaction.editReply({ embeds: [resEmbed], files: bestImgFile ? [bestImgFile] : [] });
+            return interaction.editReply({ embeds: [resEmbed] });
         }
 
         if (cmd === 'diemdanh') {
@@ -439,7 +454,6 @@ async function handleGachaCommand(interaction) {
             user.chiselBound += 1;
             saveGachaData(gdb);
 
-            const file = makeGachaAttachment('chisel');
             const embed = new EmbedBuilder()
                 .setTitle('🎁 Điểm Danh Hằng Ngày Thành Công!')
                 .setDescription(
@@ -447,9 +461,9 @@ async function handleGachaCommand(interaction) {
                     `• **+1** Giám Thạch Thần Tạc (Khóa)\n\n` +
                     `Số dư hiện tại: **${user.vanNgoc.toLocaleString('vi-VN')}** Văn Ngọc`
                 )
+                .setThumbnail(GACHA_IMG_URLS.banner_thien_thuong)
                 .setColor(0x38D9A9);
-            if (file) embed.setThumbnail('attachment://chisel.png');
-            return interaction.reply({ embeds: [embed], files: file ? [file] : [] });
+            return interaction.reply({ embeds: [embed] });
         }
 
         if (cmd === 'vi') {
@@ -465,7 +479,6 @@ async function handleGachaCommand(interaction) {
                 buffInfo.push(`Cá nhân **x${user.buff.mult}** (còn ${user.buff.pullsLeft} lượt)`);
             }
 
-            const file = makeGachaAttachment('ts_stone');
             const embed = new EmbedBuilder()
                 .setTitle(`💼 Túi Tài Nguyên — ${interaction.user.displayName}`)
                 .addFields(
@@ -476,9 +489,9 @@ async function handleGachaCommand(interaction) {
                     { name: '🟣 Đá Kỳ Thưởng', value: `**${user.qsStones}** viên`, inline: true },
                     { name: '🍀 Buff Hiện Tại', value: buffInfo.length ? buffInfo.join(' • ') : `Không (x${activeMult})`, inline: false }
                 )
+                .setThumbnail(GACHA_IMG_URLS.banner_thien_thuong)
                 .setColor(0xF4C95D);
-            if (file) embed.setThumbnail('attachment://ts_stone.png');
-            return interaction.reply({ embeds: [embed], files: file ? [file] : [] });
+            return interaction.reply({ embeds: [embed] });
         }
 
         if (cmd === 'pity') {
@@ -492,12 +505,12 @@ async function handleGachaCommand(interaction) {
                 .addFields(
                     {
                         name: 'Đục Thường (Không Khóa)',
-                        value: `• Thiên Thưởng: **${u.ts}/180** (${(getGachaTsChance(u.ts, mult) * 100).toFixed(2)}%)\n${gachaProgressBar(u.ts, 180, 10)}\n• Kỳ Thưởng: **${u.qs}/20**`,
+                        value: `• Thiên Thưởng: **${u.ts}/180** (còn **${180 - u.ts}** lượt • ${(getGachaTsChance(u.ts, mult) * 100).toFixed(2)}%)\n${gachaProgressBar(u.ts, 180, 10)}\n• Kỳ Thưởng: **${u.qs}/20**`,
                         inline: false
                     },
                     {
                         name: 'Đục Khóa (Giới Hạn)',
-                        value: `• Thiên Thưởng: **${b.ts}/180** (${(getGachaTsChance(b.ts, mult) * 100).toFixed(2)}%)\n${gachaProgressBar(b.ts, 180, 10)}\n• Kỳ Thưởng: **${b.qs}/20**`,
+                        value: `• Thiên Thưởng: **${b.ts}/180** (còn **${180 - b.ts}** lượt • ${(getGachaTsChance(b.ts, mult) * 100).toFixed(2)}%)\n${gachaProgressBar(b.ts, 180, 10)}\n• Kỳ Thưởng: **${b.qs}/20**`,
                         inline: false
                     }
                 )
@@ -513,14 +526,13 @@ async function handleGachaCommand(interaction) {
                 return interaction.reply({ content: '🎒 Túi đồ đang trống! Dùng `/quay` để bắt đầu.', ephemeral: true });
             }
             const lines = entries.slice(0, 25).map(([name, qty]) => `• **${name}** × ${qty}`);
-            const file = makeGachaAttachment('dye');
             const embed = new EmbedBuilder()
                 .setTitle(`🎒 Túi Đồ — ${interaction.user.displayName}`)
                 .setDescription(lines.join('\n'))
+                .setThumbnail(GACHA_IMG_URLS.ngoai_trang_ts)
                 .setColor(0xB197FC)
                 .setFooter({ text: `Đá Thiên Thưởng: ${user.tsStones} | Đá Kỳ Thưởng: ${user.qsStones}` });
-            if (file) embed.setThumbnail('attachment://dye.png');
-            return interaction.reply({ embeds: [embed], files: file ? [file] : [] });
+            return interaction.reply({ embeds: [embed] });
         }
 
         if (cmd === 'shop') {
@@ -530,14 +542,13 @@ async function handleGachaCommand(interaction) {
                 const unit = it.costType === 'TS' ? 'Đá Thiên Thưởng' : 'Đá Kỳ Thưởng';
                 return `• **${it.name}** — \`${it.cost}\` ${unit}${owned}`;
             });
-            const file = makeGachaAttachment('mount');
             const embed = new EmbedBuilder()
-                .setTitle('💎 Tiệm Đổi Thiên Thưởng & Kỳ Thưởng')
-                .setDescription(`${lines.join('\n')}\n\nDùng lệnh \`/doi\` để mua vật phẩm!`)
+                .setTitle('💎 Tiệm Đổi Thiên Thưởng & Kỳ Thưởng (Bỉ Ngạn Phương Hoa)')
+                .setDescription(`${lines.join('\n')}\n\nDùng lệnh \`/doi\` để đổi vật phẩm kèm ảnh gốc!`)
+                .setImage(GACHA_IMG_URLS.bi_ngan_phuong_hoa)
                 .setColor(0xF4C95D)
                 .setFooter({ text: `Bạn đang có: ${user.tsStones} Đá TS | ${user.qsStones} Đá QS` });
-            if (file) embed.setThumbnail('attachment://mount.png');
-            return interaction.reply({ embeds: [embed], files: file ? [file] : [] });
+            return interaction.reply({ embeds: [embed] });
         }
 
         if (cmd === 'doi') {
@@ -563,33 +574,35 @@ async function handleGachaCommand(interaction) {
             user.inventory[item.name] = (user.inventory[item.name] || 0) + 1;
             saveGachaData(gdb);
 
-            const file = makeGachaAttachment(item.img);
             const embed = new EmbedBuilder()
                 .setTitle('🎉 Đổi Thưởng Thành Công!')
                 .setDescription(`Bạn đã đổi **${item.name}** với giá **${item.cost} Đá ${item.costType === 'TS' ? 'Thiên Thưởng' : 'Kỳ Thưởng'}**.`)
+                .setImage(gachaImgUrl(item.img))
                 .setColor(0xF4C95D);
-            if (file) embed.setImage(`attachment://${GACHA_IMG_FILES[item.img]}`);
-            return interaction.reply({ embeds: [embed], files: file ? [file] : [] });
+            return interaction.reply({ embeds: [embed] });
         }
 
         if (cmd === 'tyle') {
-            const file = makeGachaAttachment('ts_stone');
             const embed = new EmbedBuilder()
-                .setTitle('📜 Công Bố Xác Suất — Giám Thưởng Thạch & Kỳ Thưởng Thạch')
+                .setTitle('📜 Công Bố Xác Suất — Thần Thạch Giám Hoa (1.3.2)')
                 .addFields(
                     {
                         name: '🌟 Thiên Thưởng (Vàng) — 0.4%',
-                        value: '• Bảo hiểm cứng: **180 lượt** (Soft pity tăng dần từ lượt 160)\n• Gồm: Đá Thiên Thưởng, Tường Thụy hiếm, Tóc & Vũ khí Thiên Thưởng',
+                        value:
+                            '• Bảo hiểm cứng: **180 lượt** (Soft pity từ lượt 160)\n' +
+                            '• Gồm: Đá Thiên Thưởng, Tường Thụy: Bỉ Ngạn Phương Hoa, Phạm Tinh Thực Hoa, Hộp Quà Trướng Kính Thiên Bức, Kiểu Tóc Thủy Mộ Tư & Thiên Quân, Đuôi Hầu, Bút Hỷ Ngân Hà, Quỳnh Hoa Thanh Hồ',
                         inline: false
                     },
                     {
                         name: '🟣 Kỳ Thưởng (Tím) — 4.0%',
-                        value: '• Bảo hiểm cứng: **20 lượt**\n• Gồm: Đá Kỳ Thưởng, Thú cưỡi, Hình nền, Động tác\n• Mở trùng tự động quy đổi thành **Đá Kỳ Thưởng**',
+                        value:
+                            '• Bảo hiểm cứng: **20 lượt**\n' +
+                            '• Gồm: Đá Kỳ Thưởng x20 / x60, Bông tai hiếm, Thú cưỡi (Thân Sĩ, Phi Áp, Đằng Vân Trục Nhật), Hình nền, Diệu Nhiễm',
                         inline: false
                     },
                     {
                         name: '🔹 Phàm Thưởng (Thường) — 95.6%',
-                        value: '• Nhuộm Ngọc Hoa, Nhuộm Khinh Dung, Giải Ngọc Sa, Tầm Hiệp Thiếp, Hộp Báu Nội Công, Ngân Phiếu',
+                        value: '• Nhuộm Khinh Dung, Nhuộm Ngọc Hoa, Giải Ngọc Sa, Tầm Hiệp Thiếp, Pháo Hoa Đỏ, Hộp Báu Nội Công, Ngân Phiếu',
                         inline: false
                     },
                     {
@@ -598,9 +611,9 @@ async function handleGachaCommand(interaction) {
                         inline: false
                     }
                 )
+                .setImage(GACHA_IMG_URLS.banner_thien_thuong)
                 .setColor(0xF4C95D);
-            if (file) embed.setThumbnail('attachment://ts_stone.png');
-            return interaction.reply({ embeds: [embed], files: file ? [file] : [] });
+            return interaction.reply({ embeds: [embed] });
         }
 
         if (cmd === 'bxh') {
@@ -622,7 +635,7 @@ async function handleGachaCommand(interaction) {
 
         if (cmd === 'buff_vanngoc') {
             if (!isGachaAdmin(interaction)) {
-                return interaction.reply({ content: '⛔ Chỉ Admin mới dùng được lệnh này!', ephemeral: true });
+                return interaction.reply({ content: '⛔ Chỉ Admin (hoặc Chủ server / Quản lý máy chủ) mới dùng được lệnh này!', ephemeral: true });
             }
             const target = interaction.options.getUser('nguoi', true);
             const amount = interaction.options.getInteger('soluong', true);
@@ -636,7 +649,7 @@ async function handleGachaCommand(interaction) {
 
         if (cmd === 'buff_da') {
             if (!isGachaAdmin(interaction)) {
-                return interaction.reply({ content: '⛔ Chỉ Admin mới dùng được lệnh này!', ephemeral: true });
+                return interaction.reply({ content: '⛔ Chỉ Admin (hoặc Chủ server / Quản lý máy chủ) mới dùng được lệnh này!', ephemeral: true });
             }
             const target = interaction.options.getUser('nguoi', true);
             const type = interaction.options.getString('loai', true);
@@ -658,7 +671,7 @@ async function handleGachaCommand(interaction) {
 
         if (cmd === 'buff_rate') {
             if (!isGachaAdmin(interaction)) {
-                return interaction.reply({ content: '⛔ Chỉ Admin mới dùng được lệnh này!', ephemeral: true });
+                return interaction.reply({ content: '⛔ Chỉ Admin (hoặc Chủ server / Quản lý máy chủ) mới dùng được lệnh này!', ephemeral: true });
             }
             const scope = interaction.options.getString('phamvi', true);
             const mult = interaction.options.getNumber('heso', true);
@@ -696,7 +709,7 @@ async function handleGachaCommand(interaction) {
 
         if (cmd === 'reset_user') {
             if (!isGachaAdmin(interaction)) {
-                return interaction.reply({ content: '⛔ Chỉ Admin mới dùng được lệnh này!', ephemeral: true });
+                return interaction.reply({ content: '⛔ Chỉ Admin (hoặc Chủ server / Quản lý máy chủ) mới dùng được lệnh này!', ephemeral: true });
             }
             const target = interaction.options.getUser('nguoi', true);
             delete gdb.users[target.id];
@@ -716,15 +729,15 @@ async function handleGachaCommand(interaction) {
 const gachaCommands = [
     new SlashCommandBuilder()
         .setName('quay')
-        .setDescription('Giám Thạch Thần Tạc (1 / 10 / 50 lượt)')
+        .setDescription('Giám Thạch Thần Tạc (Quay x1 / x10 / Toàn Lực Xuất Thủ x50)')
         .addIntegerOption(opt =>
             opt.setName('solan')
                 .setDescription('Số lượt quay')
                 .setRequired(true)
                 .addChoices(
-                    { name: 'x1 Giám Thạch (180 Văn Ngọc)', value: 1 },
-                    { name: 'x10 Giám Thạch (1,800 Văn Ngọc)', value: 10 },
-                    { name: 'x50 Giám Thạch (9,000 Văn Ngọc)', value: 50 }
+                    { name: 'Quay x1 (180 Văn Ngọc)', value: 1 },
+                    { name: 'Quay x10 (1,800 Văn Ngọc)', value: 10 },
+                    { name: 'Toàn Lực Xuất Thủ x50 (9,000 Văn Ngọc)', value: 50 }
                 ))
         .addStringOption(opt =>
             opt.setName('loai')
@@ -752,7 +765,7 @@ const gachaCommands = [
 
     new SlashCommandBuilder()
         .setName('shop')
-        .setDescription('Xem Tiệm Đổi Đá Thiên Thưởng & Đá Kỳ Thưởng'),
+        .setDescription('Xem Tiệm Đổi Bỉ Ngạn Phương Hoa (Đá Thiên Thưởng & Đá Kỳ Thưởng)'),
 
     new SlashCommandBuilder()
         .setName('doi')
@@ -770,7 +783,7 @@ const gachaCommands = [
 
     new SlashCommandBuilder()
         .setName('tyle')
-        .setDescription('Xem xác suất chính thức & cơ chế Giám/Kỳ Thưởng Thạch'),
+        .setDescription('Xem xác suất chính thức & vật phẩm Thần Thạch Giám Hoa 1.3.2'),
 
     new SlashCommandBuilder()
         .setName('bxh')
