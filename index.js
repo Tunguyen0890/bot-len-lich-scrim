@@ -14,7 +14,8 @@ const {
     ButtonBuilder,
     ButtonStyle,
     ChannelSelectMenuBuilder,
-    ChannelType
+    ChannelType,
+    AttachmentBuilder
 } = require('discord.js');
 
 const client = new Client({
@@ -52,6 +53,774 @@ function loadData() {
 function saveData(data) {
     fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
 }
+
+
+// ============================================================
+// MODULE GACHA GIÁM THƯỞNG THẠCH & KỲ THƯỞNG THẠCH (TÍCH HỢP)
+// Dữ liệu lưu riêng tại ./data/gacha_data.json (không đụng chạm scrims.json)
+// ============================================================
+const GACHA_DATA_FILE = path.join(DATA_DIR, 'gacha_data.json');
+const GACHA_ASSETS_DIR = path.join(__dirname, 'assets');
+const GACHA_PULL_COST = 180; // 180 Văn Ngọc / lượt
+const GACHA_DAILY_JADE = 900; // Điểm danh mỗi ngày
+const GACHA_DAILY_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+const GACHA_START_JADE = 1800; // Tân thủ tặng 1,800 Văn Ngọc
+
+const GACHA_ADMIN_IDS = (process.env.ADMIN_IDS || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+
+// Tuỳ chọn: điền link GIF động công khai nếu muốn hiện GIF khi đập đá
+const GACHA_GIFS = {
+    TS: '',
+    QS: '',
+    FS: ''
+};
+
+const GACHA_IMG_FILES = {
+    ts_stone: 'ts_stone.png',
+    chisel: 'chisel.png',
+    mount: 'mount.png',
+    hair: 'hair.png',
+    qs_stone: 'qs_stone.png',
+    dye: 'dye.png'
+};
+
+const GACHA_POOL = {
+    TS: [
+        { id: 'ts_stone', name: 'Đá Thiên Thưởng', weight: 58, img: 'ts_stone', tsValue: 1 },
+        { id: 'ts_deer', name: 'Tường Thụy: Bạch Lộc (Nam Sơn Tuyết)', weight: 5, img: 'mount', dupTs: 3 },
+        { id: 'ts_castle', name: 'Tường Thụy: Thận Yên Bằng Hư Khuyết', weight: 4, img: 'mount', dupTs: 3 },
+        { id: 'ts_cat', name: 'Tường Thụy: Mèo Phù Thủy-Hựu Dạ Miên', weight: 4, img: 'mount', dupTs: 3 },
+        { id: 'ts_qilin', name: 'Kỳ Lân Thiên Thưởng [Trục Yển Nguyệt]', weight: 3, img: 'mount', dupTs: 3 },
+        { id: 'ts_hair_1', name: 'Tóc Thiên Thưởng: [Thiên Kỳ]', weight: 7, img: 'hair', dupTs: 1 },
+        { id: 'ts_hair_2', name: 'Tóc Thiên Thưởng: [Phong Hoa]', weight: 6, img: 'hair', dupTs: 1 },
+        { id: 'ts_hair_3', name: 'Tóc Thiên Thưởng: [Toái Tiêu]', weight: 5, img: 'hair', dupTs: 1 },
+        { id: 'ts_wpn_1', name: 'Vũ Khí Thiên Thưởng: [Tinh Sóc Cửu Thiên]', weight: 4, img: 'chisel', dupTs: 1 },
+        { id: 'ts_wpn_2', name: 'Vũ Khí Thiên Thưởng: [Huyễn Khu Quy Kỳ]', weight: 4, img: 'chisel', dupTs: 1 }
+    ],
+    QS: [
+        { id: 'qs_stone', name: 'Đá Kỳ Thưởng x15', weight: 42, img: 'qs_stone', qsValue: 15 },
+        { id: 'qs_gentle', name: 'Thú Cưỡi: Thân Sĩ', weight: 10, img: 'mount', dupQs: 30 },
+        { id: 'qs_duck', name: 'Thú Cưỡi: Phi Áp', weight: 10, img: 'mount', dupQs: 30 },
+        { id: 'qs_cloud', name: 'Tường Thụy: Đằng Vân Trục Nhật', weight: 6, img: 'mount', dupQs: 45 },
+        { id: 'qs_bg', name: 'Hình Nền: Đào Mãn Xuân Hồi', weight: 11, img: 'qs_stone', dupQs: 18 },
+        { id: 'qs_pose', name: 'Động Tác: Vì Thắng Hoan Hô', weight: 11, img: 'hair', dupQs: 12 },
+        { id: 'qs_dye_set', name: 'Diệu Nhiễm: Bộ Hoa Khai Thời Tiết', weight: 10, img: 'dye', dupQs: 15 }
+    ],
+    FS: [
+        { id: 'fs_jade_dye', name: 'Nhuộm Ngọc Hoa', weight: 22, img: 'dye' },
+        { id: 'fs_silk_dye', name: 'Nhuộm Khinh Dung', weight: 24, img: 'dye' },
+        { id: 'fs_sand', name: 'Giải Ngọc Sa', weight: 16, img: 'qs_stone' },
+        { id: 'fs_ticket', name: 'Tầm Hiệp Thiếp', weight: 14, img: 'chisel' },
+        { id: 'fs_neigong', name: 'Hộp Báu Nội Công', weight: 14, img: 'ts_stone' },
+        { id: 'fs_silver', name: 'Ngân Phiếu x20,000', weight: 10, img: 'qs_stone' }
+    ]
+};
+
+const GACHA_SHOP_ITEMS = [
+    { id: 'toc_thien_ky', name: 'Tóc Thiên Thưởng: [Thiên Kỳ]', costType: 'TS', cost: 1, img: 'hair' },
+    { id: 'vukhi_tinh_soc', name: 'Vũ Khí Thiên Thưởng: [Tinh Sóc Cửu Thiên]', costType: 'TS', cost: 1, img: 'chisel' },
+    { id: 'bach_loc', name: 'Tường Thụy: Nam Sơn Tuyết (Bạch Lộc)', costType: 'TS', cost: 3, img: 'mount' },
+    { id: 'dang_van', name: 'Tường Thụy: Đằng Vân Trục Nhật', costType: 'QS', cost: 328, img: 'mount' },
+    { id: 'nen_dao_man', name: 'Hình Nền: Đào Mãn Xuân Hồi', costType: 'QS', cost: 98, img: 'qs_stone' },
+    { id: 'dong_tac_hoan_ho', name: 'Động Tác: Vì Thắng Hoan Hô', costType: 'QS', cost: 28, img: 'hair' }
+];
+
+const GACHA_CMD_NAMES = new Set([
+    'quay', 'diemdanh', 'vi', 'pity', 'tuido', 'shop', 'doi', 'tyle', 'bxh',
+    'buff_vanngoc', 'buff_da', 'buff_rate', 'reset_user'
+]);
+
+function loadGachaData() {
+    if (!fs.existsSync(GACHA_DATA_FILE)) {
+        const def = { users: {}, serverBuff: { mult: 1, expiresAt: 0 } };
+        fs.writeFileSync(GACHA_DATA_FILE, JSON.stringify(def, null, 2), 'utf8');
+        return def;
+    }
+    try {
+        const parsed = JSON.parse(fs.readFileSync(GACHA_DATA_FILE, 'utf8'));
+        if (!parsed.users) parsed.users = {};
+        if (!parsed.serverBuff) parsed.serverBuff = { mult: 1, expiresAt: 0 };
+        return parsed;
+    } catch (err) {
+        console.error('Lỗi đọc gacha_data.json:', err);
+        return { users: {}, serverBuff: { mult: 1, expiresAt: 0 } };
+    }
+}
+
+function saveGachaData(gdb) {
+    fs.writeFileSync(GACHA_DATA_FILE, JSON.stringify(gdb, null, 2), 'utf8');
+}
+
+function getGachaUser(gdb, userId) {
+    if (!gdb.users[userId]) {
+        gdb.users[userId] = {
+            vanNgoc: GACHA_START_JADE,
+            chiselUnbound: 0,
+            chiselBound: 10,
+            tsStones: 0,
+            qsStones: 0,
+            pity: {
+                unbound: { ts: 0, qs: 0 },
+                bound: { ts: 0, qs: 0 }
+            },
+            buff: { mult: 1, pullsLeft: 0 },
+            totalPulls: 0,
+            tsCount: 0,
+            qsCount: 0,
+            lastDaily: 0,
+            inventory: {},
+            ownedRare: {}
+        };
+    }
+    return gdb.users[userId];
+}
+
+function isGachaAdmin(interaction) {
+    if (GACHA_ADMIN_IDS.includes(interaction.user.id)) return true;
+    if (interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) return true;
+    return false;
+}
+
+function makeGachaAttachment(imgKey) {
+    const filename = GACHA_IMG_FILES[imgKey] || GACHA_IMG_FILES.ts_stone;
+    const fullPath = path.join(GACHA_ASSETS_DIR, filename);
+    if (!fs.existsSync(fullPath)) return null;
+    return new AttachmentBuilder(fullPath, { name: filename });
+}
+
+function gachaWeightedPick(arr) {
+    const total = arr.reduce((sum, it) => sum + it.weight, 0);
+    let r = Math.random() * total;
+    for (const it of arr) {
+        r -= it.weight;
+        if (r <= 0) return it;
+    }
+    return arr[0];
+}
+
+function getGachaBuffMult(gdb, user) {
+    let mult = 1;
+    const now = Date.now();
+    if (gdb.serverBuff && gdb.serverBuff.expiresAt > now && gdb.serverBuff.mult > 1) {
+        mult *= gdb.serverBuff.mult;
+    }
+    if (user.buff && user.buff.pullsLeft > 0 && user.buff.mult > 1) {
+        mult *= user.buff.mult;
+    }
+    return mult;
+}
+
+function getGachaTsChance(pityTs, buffMult = 1) {
+    if (pityTs >= 179) return 1.0;
+    let base = 0.004;
+    if (pityTs >= 159) {
+        const steps = pityTs - 158;
+        base = Math.min(1.0, 0.004 + steps * 0.0498);
+    }
+    return Math.min(1.0, base * buffMult);
+}
+
+function getGachaQsChance(buffMult = 1) {
+    return Math.min(0.6, 0.04 * buffMult);
+}
+
+function gachaProgressBar(current, max, len = 10) {
+    const filled = Math.min(len, Math.max(0, Math.round((current / max) * len)));
+    return '🟨'.repeat(filled) + '⬛'.repeat(len - filled);
+}
+
+function gachaRollOnce(gdb, user, poolType) {
+    const p = user.pity[poolType];
+    const buffMult = getGachaBuffMult(gdb, user);
+    const pTs = getGachaTsChance(p.ts, buffMult);
+    const pQs = getGachaQsChance(buffMult);
+    const r = Math.random();
+
+    let rarity = 'FS';
+    let note = '';
+
+    if (p.ts >= 179) {
+        rarity = 'TS';
+        note = 'Bảo hiểm cứng 180';
+    } else if (r < pTs) {
+        rarity = 'TS';
+        if (buffMult > 1) note = `Buff x${buffMult.toFixed(1)}`;
+        else if (p.ts >= 159) note = `Soft Pity (${p.ts + 1})`;
+        else note = 'Nhân phẩm bùng nổ!';
+    } else if (p.qs >= 19) {
+        rarity = 'QS';
+        note = 'Bảo hiểm Kỳ Thưởng 20';
+    } else if (r < pTs + pQs) {
+        rarity = 'QS';
+        if (buffMult > 1) note = `Buff x${buffMult.toFixed(1)}`;
+    }
+
+    if (user.buff && user.buff.pullsLeft > 0) {
+        user.buff.pullsLeft -= 1;
+        if (user.buff.pullsLeft === 0) user.buff.mult = 1;
+    }
+
+    const item = gachaWeightedPick(GACHA_POOL[rarity]);
+    user.totalPulls += 1;
+
+    let displayNote = note;
+    if (rarity === 'TS') {
+        user.tsCount += 1;
+        p.ts = 0;
+        p.qs += 1;
+        if (item.tsValue) {
+            user.tsStones += item.tsValue;
+        } else if (user.ownedRare[item.id] && item.dupTs) {
+            user.tsStones += item.dupTs;
+            displayNote = `Trùng → +${item.dupTs} Đá Thiên Thưởng`;
+        } else {
+            user.ownedRare[item.id] = true;
+        }
+    } else if (rarity === 'QS') {
+        user.qsCount += 1;
+        p.ts += 1;
+        p.qs = 0;
+        if (item.qsValue) {
+            user.qsStones += item.qsValue;
+        } else if (user.ownedRare[item.id] && item.dupQs) {
+            user.qsStones += item.dupQs;
+            displayNote = `Trùng → +${item.dupQs} Đá Kỳ Thưởng`;
+        } else {
+            user.ownedRare[item.id] = true;
+        }
+    } else {
+        p.ts += 1;
+        p.qs += 1;
+    }
+
+    user.inventory[item.name] = (user.inventory[item.name] || 0) + 1;
+    return { rarity, item, note: displayNote, buffMult };
+}
+
+function gachaSleep(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function handleGachaCommand(interaction) {
+    const cmd = interaction.commandName;
+    const gdb = loadGachaData();
+
+    try {
+        if (cmd === 'quay') {
+            const count = interaction.options.getInteger('solan', true);
+            const poolType = interaction.options.getString('loai') || 'unbound';
+            const user = getGachaUser(gdb, interaction.user.id);
+
+            const chiselKey = poolType === 'bound' ? 'chiselBound' : 'chiselUnbound';
+            const availChisels = user[chiselKey] || 0;
+            const usedChisels = Math.min(availChisels, count);
+            const needJade = (count - usedChisels) * GACHA_PULL_COST;
+
+            if (user.vanNgoc < needJade) {
+                const missing = needJade - user.vanNgoc;
+                return interaction.reply({
+                    content: `❌ Không đủ **Văn Ngọc**! Cần thêm **${missing.toLocaleString('vi-VN')} Văn Ngọc** (bạn có **${user.vanNgoc.toLocaleString('vi-VN')}** Văn Ngọc và **${availChisels}** Giám Thạch ${poolType === 'bound' ? 'Khóa' : 'Thường'}).\n💡 Dùng \`/diemdanh\` mỗi ngày hoặc nhờ Admin \`/buff_vanngoc\`.`,
+                    ephemeral: true
+                });
+            }
+
+            await interaction.deferReply();
+            user[chiselKey] -= usedChisels;
+            user.vanNgoc -= needJade;
+
+            const results = [];
+            for (let i = 0; i < count; i++) {
+                results.push(gachaRollOnce(gdb, user, poolType));
+            }
+            saveGachaData(gdb);
+
+            const hasTS = results.some(r => r.rarity === 'TS');
+            const hasQS = results.some(r => r.rarity === 'QS');
+            const highest = hasTS ? 'TS' : (hasQS ? 'QS' : 'FS');
+
+            const chiselFile = makeGachaAttachment('chisel');
+            const waitEmbed = new EmbedBuilder()
+                .setTitle(`⚒️ ${interaction.user.displayName} đang Giám Thạch x${count}...`)
+                .setDescription(
+                    `Bể: **${poolType === 'bound' ? 'Đục Khóa (Giới Hạn)' : 'Đục Thường (Không Khóa)'}**\n` +
+                    `Chi phí: **${usedChisels}** Giám Thạch • **${needJade.toLocaleString('vi-VN')}** Văn Ngọc\n` +
+                    `*Đang vung Giám Thạch Thần Tạc, chờ linh khí tụ lại...*`
+                )
+                .setColor(0x38D9A9);
+
+            if (GACHA_GIFS[highest]) {
+                waitEmbed.setImage(GACHA_GIFS[highest]);
+            } else if (chiselFile) {
+                waitEmbed.setThumbnail('attachment://chisel.png');
+            }
+
+            await interaction.editReply({ embeds: [waitEmbed], files: chiselFile ? [chiselFile] : [] });
+            await gachaSleep(1400);
+
+            const rank = { TS: 3, QS: 2, FS: 1 };
+            const badge = { TS: '🌟 **[THIÊN]**', QS: '🟣 **[KỲ]**', FS: '🔹 `[PHÀM]`' };
+            const sorted = [...results].sort((a, b) => rank[b.rarity] - rank[a.rarity]);
+            const bestPull = sorted[0];
+
+            const lines = sorted.slice(0, 15).map(r => {
+                const extra = r.note ? ` *(${r.note})*` : '';
+                return `${badge[r.rarity]} **${r.item.name}**${extra}`;
+            });
+            if (sorted.length > 15) {
+                lines.push(`...và **${sorted.length - 15}** vật phẩm khác (xem tại \`/tuido\`).`);
+            }
+
+            const bestImgFile = makeGachaAttachment(bestPull.item.img);
+            const color = highest === 'TS' ? 0xF4C95D : (highest === 'QS' ? 0xB197FC : 0x4DABF7);
+            const title = highest === 'TS'
+                ? `🌟 KIM QUANG PHÁ THẠCH! — ${interaction.user.displayName} (x${count})`
+                : (highest === 'QS'
+                    ? `✨ TỬ QUANG XUẤT HIỆN! — ${interaction.user.displayName} (x${count})`
+                    : `🪨 Kết Quả Giám Thạch x${count} — ${interaction.user.displayName}`);
+
+            const p = user.pity[poolType];
+            const activeMult = getGachaBuffMult(gdb, user);
+            const nextChance = (getGachaTsChance(p.ts, activeMult) * 100).toFixed(2);
+
+            const resEmbed = new EmbedBuilder()
+                .setTitle(title)
+                .setDescription(lines.join('\n'))
+                .addFields(
+                    {
+                        name: '🛡️ Bảo Hiểm Thiên Thưởng',
+                        value: `\`${p.ts}/180\` (${nextChance}%)\n${gachaProgressBar(p.ts, 180, 10)}`,
+                        inline: true
+                    },
+                    {
+                        name: '🟣 Bảo Hiểm Kỳ Thưởng',
+                        value: `\`${p.qs}/20\`\n${gachaProgressBar(p.qs, 20, 10)}`,
+                        inline: true
+                    },
+                    {
+                        name: '💰 Số dư còn lại',
+                        value: `**${user.vanNgoc.toLocaleString('vi-VN')}** Văn Ngọc • **${user.tsStones}** Đá TS • **${user.qsStones}** Đá QS`,
+                        inline: false
+                    }
+                )
+                .setColor(color)
+                .setFooter({
+                    text: activeMult > 1
+                        ? `Đang có Buff nhân phẩm x${activeMult.toFixed(1)}! • Bể ${poolType === 'bound' ? 'Khóa' : 'Thường'}`
+                        : `Bể ${poolType === 'bound' ? 'Đục Khóa' : 'Đục Thường'} • Nghịch Thủy Hàn`
+                });
+
+            if (bestImgFile) {
+                const fname = GACHA_IMG_FILES[bestPull.item.img];
+                resEmbed.setThumbnail(`attachment://${fname}`);
+                if (highest === 'TS' || highest === 'QS') {
+                    resEmbed.setImage(`attachment://${fname}`);
+                }
+            }
+
+            return interaction.editReply({ embeds: [resEmbed], files: bestImgFile ? [bestImgFile] : [] });
+        }
+
+        if (cmd === 'diemdanh') {
+            const user = getGachaUser(gdb, interaction.user.id);
+            const now = Date.now();
+            const diff = now - user.lastDaily;
+            if (diff < GACHA_DAILY_COOLDOWN_MS) {
+                const remainHrs = Math.ceil((GACHA_DAILY_COOLDOWN_MS - diff) / (60 * 60 * 1000));
+                return interaction.reply({
+                    content: `⏳ Bạn đã điểm danh hôm nay rồi! Quay lại sau **${remainHrs} giờ** nữa nhé.`,
+                    ephemeral: true
+                });
+            }
+            user.lastDaily = now;
+            user.vanNgoc += GACHA_DAILY_JADE;
+            user.chiselBound += 1;
+            saveGachaData(gdb);
+
+            const file = makeGachaAttachment('chisel');
+            const embed = new EmbedBuilder()
+                .setTitle('🎁 Điểm Danh Hằng Ngày Thành Công!')
+                .setDescription(
+                    `• **+${GACHA_DAILY_JADE.toLocaleString('vi-VN')}** Văn Ngọc\n` +
+                    `• **+1** Giám Thạch Thần Tạc (Khóa)\n\n` +
+                    `Số dư hiện tại: **${user.vanNgoc.toLocaleString('vi-VN')}** Văn Ngọc`
+                )
+                .setColor(0x38D9A9);
+            if (file) embed.setThumbnail('attachment://chisel.png');
+            return interaction.reply({ embeds: [embed], files: file ? [file] : [] });
+        }
+
+        if (cmd === 'vi') {
+            const user = getGachaUser(gdb, interaction.user.id);
+            const activeMult = getGachaBuffMult(gdb, user);
+            const now = Date.now();
+            const buffInfo = [];
+            if (gdb.serverBuff.expiresAt > now && gdb.serverBuff.mult > 1) {
+                const mins = Math.ceil((gdb.serverBuff.expiresAt - now) / 60000);
+                buffInfo.push(`Server **x${gdb.serverBuff.mult}** (còn ${mins} phút)`);
+            }
+            if (user.buff.pullsLeft > 0 && user.buff.mult > 1) {
+                buffInfo.push(`Cá nhân **x${user.buff.mult}** (còn ${user.buff.pullsLeft} lượt)`);
+            }
+
+            const file = makeGachaAttachment('ts_stone');
+            const embed = new EmbedBuilder()
+                .setTitle(`💼 Túi Tài Nguyên — ${interaction.user.displayName}`)
+                .addFields(
+                    { name: '💠 Văn Ngọc', value: `**${user.vanNgoc.toLocaleString('vi-VN')}**`, inline: true },
+                    { name: '⚒️ Giám Thạch (Thường)', value: `**${user.chiselUnbound}** cái`, inline: true },
+                    { name: '🔒 Giám Thạch (Khóa)', value: `**${user.chiselBound}** cái`, inline: true },
+                    { name: '🌟 Đá Thiên Thưởng', value: `**${user.tsStones}** viên`, inline: true },
+                    { name: '🟣 Đá Kỳ Thưởng', value: `**${user.qsStones}** viên`, inline: true },
+                    { name: '🍀 Buff Hiện Tại', value: buffInfo.length ? buffInfo.join(' • ') : `Không (x${activeMult})`, inline: false }
+                )
+                .setColor(0xF4C95D);
+            if (file) embed.setThumbnail('attachment://ts_stone.png');
+            return interaction.reply({ embeds: [embed], files: file ? [file] : [] });
+        }
+
+        if (cmd === 'pity') {
+            const user = getGachaUser(gdb, interaction.user.id);
+            const mult = getGachaBuffMult(gdb, user);
+            const u = user.pity.unbound;
+            const b = user.pity.bound;
+
+            const embed = new EmbedBuilder()
+                .setTitle(`📊 Bảo Hiểm Gacha — ${interaction.user.displayName}`)
+                .addFields(
+                    {
+                        name: 'Đục Thường (Không Khóa)',
+                        value: `• Thiên Thưởng: **${u.ts}/180** (${(getGachaTsChance(u.ts, mult) * 100).toFixed(2)}%)\n${gachaProgressBar(u.ts, 180, 10)}\n• Kỳ Thưởng: **${u.qs}/20**`,
+                        inline: false
+                    },
+                    {
+                        name: 'Đục Khóa (Giới Hạn)',
+                        value: `• Thiên Thưởng: **${b.ts}/180** (${(getGachaTsChance(b.ts, mult) * 100).toFixed(2)}%)\n${gachaProgressBar(b.ts, 180, 10)}\n• Kỳ Thưởng: **${b.qs}/20**`,
+                        inline: false
+                    }
+                )
+                .setColor(0x38D9A9)
+                .setFooter({ text: `Tổng lượt đã quay: ${user.totalPulls} | Thiên Thưởng: ${user.tsCount} | Kỳ Thưởng: ${user.qsCount}` });
+            return interaction.reply({ embeds: [embed] });
+        }
+
+        if (cmd === 'tuido') {
+            const user = getGachaUser(gdb, interaction.user.id);
+            const entries = Object.entries(user.inventory).sort((a, b) => b[1] - a[1]);
+            if (!entries.length) {
+                return interaction.reply({ content: '🎒 Túi đồ đang trống! Dùng `/quay` để bắt đầu.', ephemeral: true });
+            }
+            const lines = entries.slice(0, 25).map(([name, qty]) => `• **${name}** × ${qty}`);
+            const file = makeGachaAttachment('dye');
+            const embed = new EmbedBuilder()
+                .setTitle(`🎒 Túi Đồ — ${interaction.user.displayName}`)
+                .setDescription(lines.join('\n'))
+                .setColor(0xB197FC)
+                .setFooter({ text: `Đá Thiên Thưởng: ${user.tsStones} | Đá Kỳ Thưởng: ${user.qsStones}` });
+            if (file) embed.setThumbnail('attachment://dye.png');
+            return interaction.reply({ embeds: [embed], files: file ? [file] : [] });
+        }
+
+        if (cmd === 'shop') {
+            const user = getGachaUser(gdb, interaction.user.id);
+            const lines = GACHA_SHOP_ITEMS.map(it => {
+                const owned = user.ownedRare[it.id] ? ' ✅ *(Đã sở hữu)*' : '';
+                const unit = it.costType === 'TS' ? 'Đá Thiên Thưởng' : 'Đá Kỳ Thưởng';
+                return `• **${it.name}** — \`${it.cost}\` ${unit}${owned}`;
+            });
+            const file = makeGachaAttachment('mount');
+            const embed = new EmbedBuilder()
+                .setTitle('💎 Tiệm Đổi Thiên Thưởng & Kỳ Thưởng')
+                .setDescription(`${lines.join('\n')}\n\nDùng lệnh \`/doi\` để mua vật phẩm!`)
+                .setColor(0xF4C95D)
+                .setFooter({ text: `Bạn đang có: ${user.tsStones} Đá TS | ${user.qsStones} Đá QS` });
+            if (file) embed.setThumbnail('attachment://mount.png');
+            return interaction.reply({ embeds: [embed], files: file ? [file] : [] });
+        }
+
+        if (cmd === 'doi') {
+            const itemId = interaction.options.getString('vatpham', true);
+            const item = GACHA_SHOP_ITEMS.find(it => it.id === itemId);
+            const user = getGachaUser(gdb, interaction.user.id);
+            if (!item) return interaction.reply({ content: '❌ Vật phẩm không tồn tại.', ephemeral: true });
+            if (user.ownedRare[item.id]) {
+                return interaction.reply({ content: `✅ Bạn đã sở hữu **${item.name}** rồi!`, ephemeral: true });
+            }
+            if (item.costType === 'TS') {
+                if (user.tsStones < item.cost) {
+                    return interaction.reply({ content: `❌ Không đủ **Đá Thiên Thưởng** (cần ${item.cost}, bạn có ${user.tsStones}).`, ephemeral: true });
+                }
+                user.tsStones -= item.cost;
+            } else {
+                if (user.qsStones < item.cost) {
+                    return interaction.reply({ content: `❌ Không đủ **Đá Kỳ Thưởng** (cần ${item.cost}, bạn có ${user.qsStones}).`, ephemeral: true });
+                }
+                user.qsStones -= item.cost;
+            }
+            user.ownedRare[item.id] = true;
+            user.inventory[item.name] = (user.inventory[item.name] || 0) + 1;
+            saveGachaData(gdb);
+
+            const file = makeGachaAttachment(item.img);
+            const embed = new EmbedBuilder()
+                .setTitle('🎉 Đổi Thưởng Thành Công!')
+                .setDescription(`Bạn đã đổi **${item.name}** với giá **${item.cost} Đá ${item.costType === 'TS' ? 'Thiên Thưởng' : 'Kỳ Thưởng'}**.`)
+                .setColor(0xF4C95D);
+            if (file) embed.setImage(`attachment://${GACHA_IMG_FILES[item.img]}`);
+            return interaction.reply({ embeds: [embed], files: file ? [file] : [] });
+        }
+
+        if (cmd === 'tyle') {
+            const file = makeGachaAttachment('ts_stone');
+            const embed = new EmbedBuilder()
+                .setTitle('📜 Công Bố Xác Suất — Giám Thưởng Thạch & Kỳ Thưởng Thạch')
+                .addFields(
+                    {
+                        name: '🌟 Thiên Thưởng (Vàng) — 0.4%',
+                        value: '• Bảo hiểm cứng: **180 lượt** (Soft pity tăng dần từ lượt 160)\n• Gồm: Đá Thiên Thưởng, Tường Thụy hiếm, Tóc & Vũ khí Thiên Thưởng',
+                        inline: false
+                    },
+                    {
+                        name: '🟣 Kỳ Thưởng (Tím) — 4.0%',
+                        value: '• Bảo hiểm cứng: **20 lượt**\n• Gồm: Đá Kỳ Thưởng, Thú cưỡi, Hình nền, Động tác\n• Mở trùng tự động quy đổi thành **Đá Kỳ Thưởng**',
+                        inline: false
+                    },
+                    {
+                        name: '🔹 Phàm Thưởng (Thường) — 95.6%',
+                        value: '• Nhuộm Ngọc Hoa, Nhuộm Khinh Dung, Giải Ngọc Sa, Tầm Hiệp Thiếp, Hộp Báu Nội Công, Ngân Phiếu',
+                        inline: false
+                    },
+                    {
+                        name: '💰 Chi phí',
+                        value: `• **${GACHA_PULL_COST} Văn Ngọc / lượt** (ưu tiên trừ Giám Thạch Thần Tạc nếu có)\n• Bảo hiểm Đục Thường & Đục Khóa tính độc lập`,
+                        inline: false
+                    }
+                )
+                .setColor(0xF4C95D);
+            if (file) embed.setThumbnail('attachment://ts_stone.png');
+            return interaction.reply({ embeds: [embed], files: file ? [file] : [] });
+        }
+
+        if (cmd === 'bxh') {
+            const top = Object.entries(gdb.users)
+                .sort((a, b) => b[1].tsCount - a[1].tsCount || b[1].tsStones - a[1].tsStones)
+                .slice(0, 10);
+            if (!top.length) {
+                return interaction.reply({ content: 'Chưa có ai tham gia Giám Thạch!', ephemeral: true });
+            }
+            const lines = top.map(
+                ([id, u], idx) => `**${idx + 1}.** <@${id}> — 🌟 **${u.tsCount}** Thiên Thưởng | **${u.tsStones}** Đá TS | ${u.totalPulls} lượt`
+            );
+            const embed = new EmbedBuilder()
+                .setTitle('🏆 Bảng Xếp Hạng Nhân Phẩm (Giám Thưởng Thạch)')
+                .setDescription(lines.join('\n'))
+                .setColor(0xF4C95D);
+            return interaction.reply({ embeds: [embed] });
+        }
+
+        if (cmd === 'buff_vanngoc') {
+            if (!isGachaAdmin(interaction)) {
+                return interaction.reply({ content: '⛔ Chỉ Admin mới dùng được lệnh này!', ephemeral: true });
+            }
+            const target = interaction.options.getUser('nguoi', true);
+            const amount = interaction.options.getInteger('soluong', true);
+            const u = getGachaUser(gdb, target.id);
+            u.vanNgoc = Math.max(0, u.vanNgoc + amount);
+            saveGachaData(gdb);
+            return interaction.reply(
+                `✅ Admin <@${interaction.user.id}> đã ${amount >= 0 ? 'cộng' : 'trừ'} **${Math.abs(amount).toLocaleString('vi-VN')} Văn Ngọc** cho <@${target.id}>. Số dư mới: **${u.vanNgoc.toLocaleString('vi-VN')} Văn Ngọc**.`
+            );
+        }
+
+        if (cmd === 'buff_da') {
+            if (!isGachaAdmin(interaction)) {
+                return interaction.reply({ content: '⛔ Chỉ Admin mới dùng được lệnh này!', ephemeral: true });
+            }
+            const target = interaction.options.getUser('nguoi', true);
+            const type = interaction.options.getString('loai', true);
+            const amount = interaction.options.getInteger('soluong', true);
+            const u = getGachaUser(gdb, target.id);
+            const labels = {
+                ts: ['tsStones', 'Đá Thiên Thưởng'],
+                qs: ['qsStones', 'Đá Kỳ Thưởng'],
+                chisel: ['chiselUnbound', 'Giám Thạch Thần Tạc (Thường)'],
+                chisel_bound: ['chiselBound', 'Giám Thạch Thần Tạc (Khóa)']
+            };
+            const [key, label] = labels[type];
+            u[key] += amount;
+            saveGachaData(gdb);
+            return interaction.reply(
+                `✅ Admin <@${interaction.user.id}> đã tặng **+${amount} ${label}** cho <@${target.id}> (hiện có: **${u[key]}**).`
+            );
+        }
+
+        if (cmd === 'buff_rate') {
+            if (!isGachaAdmin(interaction)) {
+                return interaction.reply({ content: '⛔ Chỉ Admin mới dùng được lệnh này!', ephemeral: true });
+            }
+            const scope = interaction.options.getString('phamvi', true);
+            const mult = interaction.options.getNumber('heso', true);
+            const duration = interaction.options.getInteger('thoi_luong', true);
+
+            if (scope === 'server') {
+                gdb.serverBuff = {
+                    mult,
+                    expiresAt: mult <= 1 ? 0 : Date.now() + duration * 60 * 1000
+                };
+                saveGachaData(gdb);
+                return interaction.reply(
+                    mult <= 1
+                        ? '🔄 Đã tắt Buff nhân phẩm toàn server.'
+                        : `🔥 **ADMIN BUFF TOÀN SERVER:** Tỉ lệ Thiên Thưởng & Kỳ Thưởng **x${mult}** trong **${duration} phút**!`
+                );
+            } else {
+                const target = interaction.options.getUser('nguoi');
+                if (!target) {
+                    return interaction.reply({ content: '⚠️ Vui lòng chọn `nguoi` khi buff cá nhân!', ephemeral: true });
+                }
+                const u = getGachaUser(gdb, target.id);
+                u.buff = {
+                    mult,
+                    pullsLeft: mult <= 1 ? 0 : duration
+                };
+                saveGachaData(gdb);
+                return interaction.reply(
+                    mult <= 1
+                        ? `🔄 Đã tắt Buff cá nhân cho <@${target.id}>.`
+                        : `🍀 **ADMIN BUFF CÁ NHÂN:** <@${target.id}> nhận tỉ lệ **x${mult}** trong **${duration} lượt quay** tiếp theo!`
+                );
+            }
+        }
+
+        if (cmd === 'reset_user') {
+            if (!isGachaAdmin(interaction)) {
+                return interaction.reply({ content: '⛔ Chỉ Admin mới dùng được lệnh này!', ephemeral: true });
+            }
+            const target = interaction.options.getUser('nguoi', true);
+            delete gdb.users[target.id];
+            saveGachaData(gdb);
+            return interaction.reply(`🔄 Đã đặt lại toàn bộ dữ liệu gacha của <@${target.id}>.`);
+        }
+    } catch (err) {
+        console.error(`Lỗi xử lý lệnh gacha /${cmd}:`, err);
+        if (interaction.deferred || interaction.replied) {
+            await interaction.followUp({ content: '⚠️ Đã xảy ra lỗi khi xử lý lệnh gacha.', ephemeral: true });
+        } else {
+            await interaction.reply({ content: '⚠️ Đã xảy ra lỗi khi xử lý lệnh gacha.', ephemeral: true });
+        }
+    }
+}
+
+const gachaCommands = [
+    new SlashCommandBuilder()
+        .setName('quay')
+        .setDescription('Giám Thạch Thần Tạc (1 / 10 / 50 lượt)')
+        .addIntegerOption(opt =>
+            opt.setName('solan')
+                .setDescription('Số lượt quay')
+                .setRequired(true)
+                .addChoices(
+                    { name: 'x1 Giám Thạch (180 Văn Ngọc)', value: 1 },
+                    { name: 'x10 Giám Thạch (1,800 Văn Ngọc)', value: 10 },
+                    { name: 'x50 Giám Thạch (9,000 Văn Ngọc)', value: 50 }
+                ))
+        .addStringOption(opt =>
+            opt.setName('loai')
+                .setDescription('Chọn bể Đục Thường hoặc Đục Khóa')
+                .addChoices(
+                    { name: 'Đục Thường (Không Khóa)', value: 'unbound' },
+                    { name: 'Đục Khóa (Giới Hạn)', value: 'bound' }
+                )),
+
+    new SlashCommandBuilder()
+        .setName('diemdanh')
+        .setDescription('Điểm danh hằng ngày nhận Văn Ngọc & Giám Thạch Thần Tạc'),
+
+    new SlashCommandBuilder()
+        .setName('vi')
+        .setDescription('Xem số dư Văn Ngọc, Đá Thiên Thưởng, Đá Kỳ Thưởng & Buff hiện tại'),
+
+    new SlashCommandBuilder()
+        .setName('pity')
+        .setDescription('Xem tiến độ bảo hiểm Thiên Thưởng & Kỳ Thưởng'),
+
+    new SlashCommandBuilder()
+        .setName('tuido')
+        .setDescription('Xem túi đồ gacha đã quay được'),
+
+    new SlashCommandBuilder()
+        .setName('shop')
+        .setDescription('Xem Tiệm Đổi Đá Thiên Thưởng & Đá Kỳ Thưởng'),
+
+    new SlashCommandBuilder()
+        .setName('doi')
+        .setDescription('Đổi ngoại trang / tường thụy bằng Đá Thiên Thưởng hoặc Đá Kỳ Thưởng')
+        .addStringOption(opt =>
+            opt.setName('vatpham')
+                .setDescription('Chọn vật phẩm muốn đổi')
+                .setRequired(true)
+                .addChoices(
+                    ...GACHA_SHOP_ITEMS.map(it => ({
+                        name: `${it.name} (${it.cost} Đá ${it.costType === 'TS' ? 'TS' : 'QS'})`,
+                        value: it.id
+                    }))
+                )),
+
+    new SlashCommandBuilder()
+        .setName('tyle')
+        .setDescription('Xem xác suất chính thức & cơ chế Giám/Kỳ Thưởng Thạch'),
+
+    new SlashCommandBuilder()
+        .setName('bxh')
+        .setDescription('Bảng xếp hạng nhân phẩm Thiên Thưởng trong server'),
+
+    new SlashCommandBuilder()
+        .setName('buff_vanngoc')
+        .setDescription('[ADMIN] Cộng hoặc trừ Văn Ngọc cho người chơi')
+        .addUserOption(opt => opt.setName('nguoi').setDescription('Người nhận').setRequired(true))
+        .addIntegerOption(opt => opt.setName('soluong').setDescription('Số Văn Ngọc (có thể âm)').setRequired(true)),
+
+    new SlashCommandBuilder()
+        .setName('buff_da')
+        .setDescription('[ADMIN] Tặng Đá Thiên Thưởng, Đá Kỳ Thưởng hoặc Giám Thạch Thần Tạc')
+        .addUserOption(opt => opt.setName('nguoi').setDescription('Người nhận').setRequired(true))
+        .addStringOption(opt =>
+            opt.setName('loai')
+                .setDescription('Loại vật phẩm')
+                .setRequired(true)
+                .addChoices(
+                    { name: 'Đá Thiên Thưởng', value: 'ts' },
+                    { name: 'Đá Kỳ Thưởng', value: 'qs' },
+                    { name: 'Giám Thạch Thần Tạc (Thường)', value: 'chisel' },
+                    { name: 'Giám Thạch Thần Tạc (Khóa)', value: 'chisel_bound' }
+                ))
+        .addIntegerOption(opt => opt.setName('soluong').setDescription('Số lượng').setRequired(true).setMinValue(1)),
+
+    new SlashCommandBuilder()
+        .setName('buff_rate')
+        .setDescription('[ADMIN] Buff tỉ lệ nổ Thiên Thưởng & Kỳ Thưởng tạm thời')
+        .addStringOption(opt =>
+            opt.setName('phamvi')
+                .setDescription('Buff cho 1 người chơi hay toàn server')
+                .setRequired(true)
+                .addChoices(
+                    { name: 'Cá nhân (theo số lượt)', value: 'user' },
+                    { name: 'Toàn Server (theo số phút)', value: 'server' }
+                ))
+        .addNumberOption(opt =>
+            opt.setName('heso').setDescription('Hệ số nhân tỉ lệ (VD: 2 = x2, 5 = x5, 1 = tắt)').setRequired(true).setMinValue(1).setMaxValue(100))
+        .addIntegerOption(opt =>
+            opt.setName('thoi_luong').setDescription('Số lượt quay (cá nhân) hoặc số phút (toàn server)').setRequired(true).setMinValue(1))
+        .addUserOption(opt => opt.setName('nguoi').setDescription('Người chơi (bắt buộc nếu chọn Cá nhân)')),
+
+    new SlashCommandBuilder()
+        .setName('reset_user')
+        .setDescription('[ADMIN] Đặt lại toàn bộ dữ liệu gacha của 1 người chơi')
+        .addUserOption(opt => opt.setName('nguoi').setDescription('Người chơi cần reset').setRequired(true))
+];
+
 
 // Khai báo Slash Commands
 const commands = [
@@ -188,7 +957,8 @@ const commands = [
         .addBooleanOption(option =>
             option.setName('ping_luon')
                 .setDescription('Ping thẳng kèm lời nhắn ngay khi chạy lệnh? (Mặc định: False - hiện nút bấm)')
-                .setRequired(false))
+                .setRequired(false)),
+    ...gachaCommands
 ].map(cmd => cmd.toJSON());
 
 // Đăng ký Slash Commands
@@ -581,6 +1351,10 @@ client.on('interactionCreate', async interaction => {
     }
 
     if (!interaction.isChatInputCommand()) return;
+
+    if (GACHA_CMD_NAMES.has(interaction.commandName)) {
+        return handleGachaCommand(interaction);
+    }
 
     const data = loadData();
     const guildId = interaction.guildId;
