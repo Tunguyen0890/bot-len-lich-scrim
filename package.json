@@ -1,0 +1,14 @@
+{
+  "name": "nth-scrim-gacha-bot",
+  "version": "3.0.0",
+  "description": "Bot Discord tích hợp Scrim/Vote + Gacha Giám/Kỳ Thưởng Thạch + Profile Card (Nghịch Thủy Hàn Global).",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "^0.1.65",
+    "discord.js": "^14.16.3",
+    "dotenv": "^16.4.5"
+  }
+}
