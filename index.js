@@ -92,8 +92,7 @@ function extractOnlyLinks(text) {
 const linkFilterCommands = [
     new SlashCommandBuilder()
         .setName('setup-loc-link')
-        .setDescription('Tự xóa tin nhắn chứa link ở kênh nguồn và chuyển tiếp CHỈ LINK sang kênh đích')
-        .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+        .setDescription('[Admin / Điều Phối Viên] Tự xóa tin nhắn chứa link và chuyển tiếp CHỈ LINK')
         .addChannelOption(o =>
             o.setName('kenh_nguon')
                 .setDescription('Kênh giám sát (ai gửi link vào đây sẽ bị xóa toàn bộ tin nhắn)')
@@ -109,12 +108,11 @@ const linkFilterCommands = [
 
     new SlashCommandBuilder()
         .setName('ds-loc-link')
-        .setDescription('Xem danh sách các cặp kênh đang bật lọc & chuyển tiếp link'),
+        .setDescription('[Admin / Điều Phối Viên] Xem danh sách các kênh đang bật lọc link'),
 
     new SlashCommandBuilder()
         .setName('tat-loc-link')
-        .setDescription('Tắt tính năng lọc & chuyển tiếp link cho kênh nguồn chỉ định')
-        .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+        .setDescription('[Admin / Điều Phối Viên] Tắt lọc & chuyển tiếp link cho kênh nguồn')
         .addChannelOption(o =>
             o.setName('kenh_nguon')
                 .setDescription('Kênh nguồn muốn tắt lọc link')
@@ -123,7 +121,56 @@ const linkFilterCommands = [
 
 const LINK_FILTER_CMD_NAMES = new Set(linkFilterCommands.map(c => c.name));
 
+function isLinkFilterAuthorized(interaction) {
+    // 1. ID khai báo trong .env (ADMIN_IDS) — chủ bot / người tạo lệnh
+    const envIds = (process.env.ADMIN_IDS || '')
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
+    if (envIds.includes(interaction.user.id)) return true;
+
+    // 2. Chủ server (Owner)
+    if (interaction.guild && interaction.guild.ownerId === interaction.user.id) return true;
+
+    // 3. Quyền cao trong Discord: Administrator, ManageGuild, ModerateMembers
+    if (interaction.memberPermissions) {
+        if (
+            interaction.memberPermissions.has(PermissionFlagsBits.Administrator) ||
+            interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild) ||
+            interaction.memberPermissions.has(PermissionFlagsBits.ModerateMembers)
+        ) {
+            return true;
+        }
+    }
+
+    // 4. Role tùy chỉnh tên "Điều Phối Viên" / "Coordinator" / "Admin"
+    const rolesCache = interaction.member?.roles?.cache;
+    if (rolesCache) {
+        const hasCoordinatorRole = rolesCache.some(r => {
+            const name = (r.name || '').toLowerCase();
+            return (
+                name.includes('điều phối') ||
+                name.includes('dieu phoi') ||
+                name.includes('coordinator') ||
+                name.includes('quản trị') ||
+                name.includes('quan tri') ||
+                name.includes('admin')
+            );
+        });
+        if (hasCoordinatorRole) return true;
+    }
+
+    return false;
+}
+
 async function handleLinkFilterInteraction(interaction) {
+    if (!isLinkFilterAuthorized(interaction)) {
+        return interaction.reply({
+            content: '⛔ Chỉ **Admin**, **Chủ Server**, **Điều Phối Viên** (hoặc ID trong `ADMIN_IDS`) mới được dùng lệnh lọc link này!',
+            ephemeral: true
+        });
+    }
+
     const cmd = interaction.commandName;
     const guildId = interaction.guildId;
     const lfData = loadLinkFilters();
